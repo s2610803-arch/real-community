@@ -302,7 +302,7 @@ export default function App() {
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
         <div className="text-center space-y-2">
           <div className="mx-auto h-8 w-8 rounded-full border-2 border-blue-700 border-t-transparent animate-spin" />
-          <p className="text-sm text-slate-600">우리반 보드를 불러오는 중입니다...</p>
+          <p className="text-sm text-slate-600">8반 커뮤니티를 불러오는 중입니다...</p>
         </div>
       </div>
     );
@@ -322,7 +322,7 @@ export default function App() {
             }}
             className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
           >
-            우리반 보드
+            8반 커뮤니티
           </button>
 
           {/* Zone 2: Single-line Text Navigation Links */}
@@ -412,7 +412,7 @@ export default function App() {
       <header className="md:hidden sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200 pt-safe">
         <div className="h-12 px-4 flex items-center justify-between gap-4">
           <span className="font-display text-base font-bold text-slate-900 whitespace-nowrap shrink-0">
-            우리반 보드
+            8반 커뮤니티
           </span>
           {user ? (
             <button

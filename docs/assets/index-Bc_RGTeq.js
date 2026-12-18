@@ -51097,7 +51097,7 @@ var PWAInstallButton = ({ compact = false }) => {
 									" ",
 									/* @__PURE__ */ import_jsx_runtime.jsx("strong", {
 										className: "text-slate-900",
-										children: "우리반보드"
+										children: "8반 커뮤니티"
 									}),
 									" 아이콘이 생성됩니다."
 								]
@@ -51322,7 +51322,7 @@ function App() {
 			className: "text-center space-y-2",
 			children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", { className: "mx-auto h-8 w-8 rounded-full border-2 border-blue-700 border-t-transparent animate-spin" }), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
 				className: "text-sm text-slate-600",
-				children: "우리반 보드를 불러오는 중입니다..."
+				children: "8반 커뮤니티를 불러오는 중입니다..."
 			})]
 		})
 	});
@@ -51341,7 +51341,7 @@ function App() {
 								setCategoryFilter("전체");
 							},
 							className: "font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 cursor-pointer",
-							children: "우리반 보드"
+							children: "8반 커뮤니티"
 						}),
 						user ? /* @__PURE__ */ import_jsx_runtime.jsxs("nav", {
 							className: "flex items-center gap-7 text-sm font-medium",
@@ -51399,7 +51399,7 @@ function App() {
 					className: "h-12 px-4 flex items-center justify-between gap-4",
 					children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", {
 						className: "font-display text-base font-bold text-slate-900 whitespace-nowrap shrink-0",
-						children: "우리반 보드"
+						children: "8반 커뮤니티"
 					}), user ? /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
 						type: "button",
 						onClick: () => {

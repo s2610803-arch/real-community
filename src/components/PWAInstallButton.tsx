@@ -100,7 +100,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
                 </span>
                 <div className="leading-relaxed">
                   오른쪽 위 <strong className="text-slate-900">추가</strong>를 누르면 홈 화면에{' '}
-                  <strong className="text-slate-900">우리반보드</strong> 아이콘이 생성됩니다.
+                  <strong className="text-slate-900">8반 커뮤니티</strong> 아이콘이 생성됩니다.
                 </div>
               </li>
             </ol>

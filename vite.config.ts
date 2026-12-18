@@ -16,8 +16,8 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png'],
         manifest: {
           id: './',
-          name: '우리반 보드',
-          short_name: '우리반보드',
+          name: '8반 커뮤니티',
+          short_name: '8반커뮤니티',
           description: '우리 반 친구들과 게시글, 공감, 댓글로 소통하고 관리자가 안전하게 게시판을 관리하는 반 커뮤니티',
           theme_color: '#1D4ED8',
           background_color: '#F8FAFC',
