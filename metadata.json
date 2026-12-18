@@ -1,0 +1,6 @@
+{
+  "name": "우리반 보드",
+  "description": "우리 반 친구들과 게시글, 공감, 댓글로 소통하고 관리자가 안전하게 게시판을 관리하는 반 커뮤니티",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,295 @@
+{
+  "entities": {
+    "Post": {
+      "title": "Post",
+      "description": "A class community board post created by a verified student or admin.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Post headline",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "content": {
+          "type": "string",
+          "description": "Post body text",
+          "minLength": 1,
+          "maxLength": 3000
+        },
+        "category": {
+          "type": "string",
+          "description": "Post category",
+          "enum": ["공지", "자유", "질문", "정보"]
+        },
+        "authorId": {
+          "type": "string",
+          "description": "Author Firebase UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Author display name",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "authorPhoto": {
+          "type": "string",
+          "description": "Author avatar URL",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "likeCount": {
+          "type": "integer",
+          "description": "Synchronized count of empathy reactions"
+        },
+        "commentCount": {
+          "type": "integer",
+          "description": "Synchronized count of comments"
+        },
+        "isPinned": {
+          "type": "boolean",
+          "description": "Whether the post is pinned at the top by an admin"
+        },
+        "visibility": {
+          "type": "string",
+          "description": "Community scope visibility",
+          "enum": ["class"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp"
+        }
+      },
+      "required": [
+        "title",
+        "content",
+        "category",
+        "authorId",
+        "authorName",
+        "authorPhoto",
+        "likeCount",
+        "commentCount",
+        "isPinned",
+        "visibility",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Comment": {
+      "title": "Comment",
+      "description": "A reply on a class community post.",
+      "type": "object",
+      "properties": {
+        "postId": {
+          "type": "string",
+          "description": "Parent post document ID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "content": {
+          "type": "string",
+          "description": "Comment text",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "authorId": {
+          "type": "string",
+          "description": "Author Firebase UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Author display name",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "authorPhoto": {
+          "type": "string",
+          "description": "Author avatar URL",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        }
+      },
+      "required": [
+        "postId",
+        "content",
+        "authorId",
+        "authorName",
+        "authorPhoto",
+        "createdAt"
+      ]
+    },
+    "Like": {
+      "title": "Like",
+      "description": "An empathy reaction from a class member on a post.",
+      "type": "object",
+      "properties": {
+        "postId": {
+          "type": "string",
+          "description": "Parent post document ID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "description": "User Firebase UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        }
+      },
+      "required": ["postId", "userId", "createdAt"]
+    },
+    "PublicUser": {
+      "title": "PublicUser",
+      "description": "Public class member profile without PII.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "User Firebase UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Classmate display name",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Profile avatar URL",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "visibility": {
+          "type": "string",
+          "description": "Community scope visibility",
+          "enum": ["class"]
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server join timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": ["uid", "displayName", "photoURL", "visibility", "joinedAt", "updatedAt"]
+    },
+    "PrivateUser": {
+      "title": "PrivateUser",
+      "description": "Isolated PII profile containing verified email address.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "User Firebase UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "User email address",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "AdminMember": {
+      "title": "AdminMember",
+      "description": "Designated class moderator/admin with delete and pin privileges.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Admin Firebase UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Admin display name",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "addedBy": {
+          "type": "string",
+          "description": "UID of admin who granted the role",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        }
+      },
+      "required": ["uid", "displayName", "addedBy", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/posts/{postId}": {
+      "schema": { "$ref": "#/entities/Post" },
+      "description": "Class community posts."
+    },
+    "/posts/{postId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/Comment" },
+      "description": "Comments under a specific class post."
+    },
+    "/posts/{postId}/likes/{userId}": {
+      "schema": { "$ref": "#/entities/Like" },
+      "description": "Empathy reaction marker keyed by user UID."
+    },
+    "/users_public/{userId}": {
+      "schema": { "$ref": "#/entities/PublicUser" },
+      "description": "Non-PII public classmate directory."
+    },
+    "/users_private/{userId}": {
+      "schema": { "$ref": "#/entities/PrivateUser" },
+      "description": "PII-isolated private user email records."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminMember" },
+      "description": "Class community moderators/admins."
+    }
+  }
+}
