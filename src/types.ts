@@ -1,5 +1,5 @@
 import { Timestamp } from 'firebase/firestore';
-import { PostCategory } from './firebase';
+import { PostCategory, ReportReason } from './firebase';
 
 export interface PostItem {
   id: string;
@@ -9,6 +9,8 @@ export interface PostItem {
   authorId: string;
   authorName: string;
   authorPhoto: string;
+  imageUrl?: string;
+  mediaId?: string;
   likeCount: number;
   commentCount: number;
   isPinned: boolean;
@@ -41,6 +43,27 @@ export interface AdminMemberItem {
   displayName: string;
   addedBy: string;
   createdAt: Timestamp | null;
+}
+
+export type ReportTargetType = 'post' | 'comment';
+export type ReportStatus = 'pending' | 'resolved' | 'dismissed';
+
+export interface ReportItem {
+  id: string;
+  targetType: ReportTargetType;
+  targetId: string;
+  postId: string;
+  targetTitle: string;
+  targetAuthorId: string;
+  targetAuthorName: string;
+  reporterId: string;
+  reporterName: string;
+  reason: ReportReason;
+  detail: string;
+  status: ReportStatus;
+  resolvedBy: string;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
 }
 
 export type CategoryFilter = '전체' | PostCategory;

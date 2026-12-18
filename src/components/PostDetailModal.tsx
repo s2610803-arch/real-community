@@ -8,6 +8,7 @@ import {
   where,
 } from 'firebase/firestore';
 import {
+  Flag,
   Heart,
   MessageCircle,
   Pencil,
@@ -21,6 +22,8 @@ import { db, handleFirestoreError, OperationType, VALIDATION_LIMITS } from '../f
 import { createComment, deleteComment } from '../services/communityService';
 import { CommentItem, PostItem } from '../types';
 import { formatKoreanFullDate, formatKoreanTime } from '../utils/dateFormat';
+import { PostMediaImage } from './PostMediaImage';
+import { ReportTargetPayload } from './ReportModal';
 import { ThoughtfulActionModal } from './ThoughtfulActionModal';
 
 interface PostDetailModalProps {
@@ -33,6 +36,7 @@ interface PostDetailModalProps {
   onEdit: (post: PostItem) => void;
   onTogglePin: (post: PostItem) => Promise<void>;
   onRequestDeletePost: (post: PostItem) => void;
+  onReport: (target: ReportTargetPayload) => void;
 }
 
 export const PostDetailModal: React.FC<PostDetailModalProps> = ({
@@ -45,6 +49,7 @@ export const PostDetailModal: React.FC<PostDetailModalProps> = ({
   onEdit,
   onTogglePin,
   onRequestDeletePost,
+  onReport,
 }) => {
   const [comments, setComments] = useState<CommentItem[]>([]);
   const [loadingComments, setLoadingComments] = useState(false);
@@ -242,8 +247,19 @@ export const PostDetailModal: React.FC<PostDetailModalProps> = ({
               {post.content}
             </div>
 
-            {/* Empathy & Comment Count Row */}
-            <div className="mt-6 flex items-center justify-between gap-4 pt-4 border-t border-slate-100">
+            {(post.imageUrl || post.mediaId) && (
+              <div className="mt-4">
+                <PostMediaImage
+                  imageUrl={post.imageUrl}
+                  mediaId={post.mediaId}
+                  alt={post.title}
+                  className="max-h-[420px]"
+                />
+              </div>
+            )}
+
+            {/* Empathy, Comment Count & Report Row */}
+            <div className="mt-6 flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-100">
               <div className="flex items-center gap-3">
                 <button
                   type="button"
@@ -268,12 +284,33 @@ export const PostDetailModal: React.FC<PostDetailModalProps> = ({
                 </div>
               </div>
 
-              {!isAdmin && (
-                <div className="flex items-center gap-1 text-xs text-slate-400">
-                  <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
-                  <span>부적절한 글은 관리자만 삭제할 수 있습니다</span>
-                </div>
-              )}
+              <div className="flex items-center gap-2">
+                {!isAuthor && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onReport({
+                        targetType: 'post',
+                        targetId: post.id,
+                        postId: post.id,
+                        targetTitle: post.title,
+                        targetAuthorId: post.authorId,
+                        targetAuthorName: post.authorName,
+                      })
+                    }
+                    className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-slate-500 hover:bg-amber-50 hover:text-amber-700 transition-colors cursor-pointer"
+                  >
+                    <Flag className="h-3.5 w-3.5" />
+                    <span>게시글 신고</span>
+                  </button>
+                )}
+                {!isAdmin && isAuthor && (
+                  <div className="flex items-center gap-1 text-xs text-slate-400">
+                    <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+                    <span>삭제는 관리자만 가능</span>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 
@@ -293,6 +330,7 @@ export const PostDetailModal: React.FC<PostDetailModalProps> = ({
               <ul className="divide-y divide-slate-100">
                 {comments.map((comment) => {
                   const canDeleteComment = isAdmin || currentUser?.uid === comment.authorId;
+                  const canReportComment = currentUser?.uid !== comment.authorId;
                   return (
                     <li key={comment.id} className="py-3.5">
                       <div className="flex items-start justify-between gap-3">
@@ -301,16 +339,36 @@ export const PostDetailModal: React.FC<PostDetailModalProps> = ({
                           <span aria-hidden="true">·</span>
                           <span>{formatKoreanTime(comment.createdAt)}</span>
                         </div>
-                        {canDeleteComment && (
-                          <button
-                            type="button"
-                            disabled={deletingCommentId === comment.id}
-                            onClick={() => void handleDeleteComment(comment.id)}
-                            className="min-h-[36px] px-2 text-xs text-slate-400 hover:text-rose-600 transition-colors cursor-pointer"
-                          >
-                            {deletingCommentId === comment.id ? '삭제 중...' : '삭제'}
-                          </button>
-                        )}
+                        <div className="flex items-center gap-1">
+                          {canReportComment && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onReport({
+                                  targetType: 'comment',
+                                  targetId: comment.id,
+                                  postId: post.id,
+                                  targetTitle: comment.content.slice(0, 120),
+                                  targetAuthorId: comment.authorId,
+                                  targetAuthorName: comment.authorName,
+                                })
+                              }
+                              className="min-h-[36px] px-2 text-xs text-slate-400 hover:text-amber-700 transition-colors cursor-pointer"
+                            >
+                              신고
+                            </button>
+                          )}
+                          {canDeleteComment && (
+                            <button
+                              type="button"
+                              disabled={deletingCommentId === comment.id}
+                              onClick={() => void handleDeleteComment(comment.id)}
+                              className="min-h-[36px] px-2 text-xs text-slate-400 hover:text-rose-600 transition-colors cursor-pointer"
+                            >
+                              {deletingCommentId === comment.id ? '삭제 중...' : '삭제'}
+                            </button>
+                          )}
+                        </div>
                       </div>
                       <p className="mt-1.5 whitespace-pre-wrap text-sm text-slate-800 leading-relaxed">
                         {comment.content}

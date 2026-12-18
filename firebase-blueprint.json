@@ -41,6 +41,18 @@
           "minLength": 0,
           "maxLength": 500
         },
+        "imageUrl": {
+          "type": "string",
+          "description": "Optional attached photo URL from Firebase Storage",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "mediaId": {
+          "type": "string",
+          "description": "Optional attached media document ID fallback",
+          "minLength": 0,
+          "maxLength": 128
+        },
         "likeCount": {
           "type": "integer",
           "description": "Synchronized count of empathy reactions"
@@ -80,6 +92,137 @@
         "commentCount",
         "isPinned",
         "visibility",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PostMedia": {
+      "title": "PostMedia",
+      "description": "Compressed image fallback stored separately from posts when Storage is unavailable.",
+      "type": "object",
+      "properties": {
+        "mediaId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "postId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "mimeType": {
+          "type": "string",
+          "enum": ["image/jpeg", "image/webp", "image/png"]
+        },
+        "dataUrl": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 350000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["mediaId", "postId", "authorId", "mimeType", "dataUrl", "createdAt"]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "User report submitted against an inappropriate post or comment for admin review.",
+      "type": "object",
+      "properties": {
+        "targetType": {
+          "type": "string",
+          "enum": ["post", "comment"]
+        },
+        "targetId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "postId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "targetTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "targetAuthorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "targetAuthorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "reporterId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reporterName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "reason": {
+          "type": "string",
+          "enum": ["욕설 · 비방", "도배 · 스팸", "부적절한 내용 · 사진", "개인정보 노출", "기타"]
+        },
+        "detail": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "resolved", "dismissed"]
+        },
+        "resolvedBy": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "targetType",
+        "targetId",
+        "postId",
+        "targetTitle",
+        "targetAuthorId",
+        "targetAuthorName",
+        "reporterId",
+        "reporterName",
+        "reason",
+        "detail",
+        "status",
+        "resolvedBy",
         "createdAt",
         "updatedAt"
       ]
@@ -270,6 +413,14 @@
     "/posts/{postId}": {
       "schema": { "$ref": "#/entities/Post" },
       "description": "Class community posts."
+    },
+    "/post_media/{mediaId}": {
+      "schema": { "$ref": "#/entities/PostMedia" },
+      "description": "Attached post photos when Storage fallback is needed."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/Report" },
+      "description": "Inappropriate content reports managed by class admins."
     },
     "/posts/{postId}/comments/{commentId}": {
       "schema": { "$ref": "#/entities/Comment" },

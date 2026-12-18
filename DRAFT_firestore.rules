@@ -47,7 +47,8 @@ service cloud.firestore {
       ]) &&
       data.keys().hasOnly([
         'title', 'content', 'category', 'authorId', 'authorName',
-        'authorPhoto', 'likeCount', 'commentCount', 'isPinned', 'visibility', 'createdAt', 'updatedAt'
+        'authorPhoto', 'imageUrl', 'mediaId', 'likeCount', 'commentCount',
+        'isPinned', 'visibility', 'createdAt', 'updatedAt'
       ]) &&
       data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
       data.content is string && data.content.size() >= 1 && data.content.size() <= 3000 &&
@@ -55,10 +56,48 @@ service cloud.firestore {
       isValidId(data.authorId) &&
       data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 60 &&
       data.authorPhoto is string && data.authorPhoto.size() <= 500 &&
+      (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500)) &&
+      (!('mediaId' in data) || (data.mediaId is string && data.mediaId.size() <= 128 && (data.mediaId == '' || isValidId(data.mediaId)))) &&
       data.likeCount is int && data.likeCount >= 0 &&
       data.commentCount is int && data.commentCount >= 0 &&
       data.isPinned is bool &&
       data.visibility == 'class' &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidPostMedia(data) {
+      return data.keys().hasAll(['mediaId', 'postId', 'authorId', 'mimeType', 'dataUrl', 'createdAt']) &&
+      data.keys().hasOnly(['mediaId', 'postId', 'authorId', 'mimeType', 'dataUrl', 'createdAt']) &&
+      isValidId(data.mediaId) &&
+      isValidId(data.postId) &&
+      isValidId(data.authorId) &&
+      data.mimeType is string && data.mimeType in ['image/jpeg', 'image/webp', 'image/png'] &&
+      data.dataUrl is string && data.dataUrl.size() >= 20 && data.dataUrl.size() <= 350000 &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidReport(data) {
+      return data.keys().hasAll([
+        'targetType', 'targetId', 'postId', 'targetTitle', 'targetAuthorId', 'targetAuthorName',
+        'reporterId', 'reporterName', 'reason', 'detail', 'status', 'resolvedBy', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'targetType', 'targetId', 'postId', 'targetTitle', 'targetAuthorId', 'targetAuthorName',
+        'reporterId', 'reporterName', 'reason', 'detail', 'status', 'resolvedBy', 'createdAt', 'updatedAt'
+      ]) &&
+      data.targetType is string && data.targetType in ['post', 'comment'] &&
+      isValidId(data.targetId) &&
+      isValidId(data.postId) &&
+      data.targetTitle is string && data.targetTitle.size() >= 1 && data.targetTitle.size() <= 120 &&
+      isValidId(data.targetAuthorId) &&
+      data.targetAuthorName is string && data.targetAuthorName.size() >= 1 && data.targetAuthorName.size() <= 60 &&
+      isValidId(data.reporterId) &&
+      data.reporterName is string && data.reporterName.size() >= 1 && data.reporterName.size() <= 60 &&
+      data.reason is string && data.reason in ['욕설 · 비방', '도배 · 스팸', '부적절한 내용 · 사진', '개인정보 노출', '기타'] &&
+      data.detail is string && data.detail.size() <= 500 &&
+      data.status is string && data.status in ['pending', 'resolved', 'dismissed'] &&
+      data.resolvedBy is string && data.resolvedBy.size() <= 128 &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
     }
@@ -127,7 +166,8 @@ service cloud.firestore {
         incoming().commentCount == 0 &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
-        ((incoming().category != '공지' && incoming().isPinned == false) || isAdmin());
+        ((incoming().category != '공지' && incoming().isPinned == false) || isAdmin()) &&
+        (!('mediaId' in incoming()) || incoming().mediaId == '' || existsAfter(/databases/$(database)/documents/post_media/$(incoming().mediaId)));
 
       allow update: if isVerified() &&
         isValidId(postId) &&
@@ -137,7 +177,7 @@ service cloud.firestore {
           // Action: Edit post content (Author or Admin; only Admin may use '공지')
           (
             ((existing().authorId == request.auth.uid && incoming().category != '공지') || isAdmin()) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'category', 'updatedAt']) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'category', 'imageUrl', 'mediaId', 'updatedAt']) &&
             incoming().updatedAt == request.time
           ) ||
           // Action: Admin pin/unpin toggle
@@ -223,6 +263,51 @@ service cloud.firestore {
             getAfter(/databases/$(database)/documents/posts/$(postId)).data.likeCount == get(/databases/$(database)/documents/posts/$(postId)).data.likeCount - 1
           );
       }
+    }
+
+    match /post_media/{mediaId} {
+      allow get: if isVerified() && isValidId(mediaId);
+      allow list: if false;
+
+      allow create: if isVerified() &&
+        isValidId(mediaId) &&
+        isValidPostMedia(incoming()) &&
+        incoming().mediaId == mediaId &&
+        incoming().authorId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        (exists(/databases/$(database)/documents/posts/$(incoming().postId)) || existsAfter(/databases/$(database)/documents/posts/$(incoming().postId)));
+
+      allow update: if false;
+      allow delete: if isVerified() && isValidId(mediaId) && (isAdmin() || existing().authorId == request.auth.uid);
+    }
+
+    match /reports/{reportId} {
+      allow get: if isVerified() && isValidId(reportId) && (isAdmin() || existing().reporterId == request.auth.uid);
+      allow list: if isAdmin() || (isVerified() && resource.data.reporterId == request.auth.uid);
+
+      allow create: if isVerified() &&
+        isValidId(reportId) &&
+        isValidReport(incoming()) &&
+        incoming().reporterId == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().resolvedBy == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/posts/$(incoming().postId));
+
+      allow update: if isAdmin() &&
+        isValidId(reportId) &&
+        isValidReport(incoming()) &&
+        incoming().reporterId == existing().reporterId &&
+        incoming().postId == existing().postId &&
+        incoming().targetId == existing().targetId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().resolvedBy == request.auth.uid &&
+        incoming().status in ['resolved', 'dismissed'] &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resolvedBy', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(reportId);
     }
 
     match /users_public/{userId} {

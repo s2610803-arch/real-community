@@ -1,11 +1,14 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import { getStorage } from 'firebase/storage';
 import firebaseConfig from '../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
+export const storage = getStorage(app);
+storage.maxUploadRetryTime = 3500;
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
@@ -19,12 +22,23 @@ export const VALIDATION_LIMITS = {
   POST_CONTENT_MAX: 3000,
   COMMENT_CONTENT_MIN: 1,
   COMMENT_CONTENT_MAX: 1000,
+  REPORT_DETAIL_MAX: 500,
   DISPLAY_NAME_MAX: 60,
+  MEDIA_DATAURL_MAX: 350000,
   ID_PATTERN: /^[a-zA-Z0-9_-]+$/,
 } as const;
 
 export const POST_CATEGORIES = ['공지', '자유', '질문', '정보'] as const;
 export type PostCategory = (typeof POST_CATEGORIES)[number];
+
+export const REPORT_REASONS = [
+  '욕설 · 비방',
+  '도배 · 스팸',
+  '부적절한 내용 · 사진',
+  '개인정보 노출',
+  '기타',
+] as const;
+export type ReportReason = (typeof REPORT_REASONS)[number];
 
 export enum OperationType {
   CREATE = 'create',

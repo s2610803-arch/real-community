@@ -8,6 +8,7 @@ import {
   where,
 } from 'firebase/firestore';
 import {
+  Flag,
   Heart,
   Home,
   LogIn,
@@ -26,7 +27,9 @@ import { DeleteConfirmModal } from './components/DeleteConfirmModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PostComposerModal } from './components/PostComposerModal';
 import { PostDetailModal } from './components/PostDetailModal';
+import { PostMediaImage } from './components/PostMediaImage';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { ReportModal, ReportTargetPayload } from './components/ReportModal';
 import { PendingReflectionAction, ThoughtfulActionModal } from './components/ThoughtfulActionModal';
 import {
   auth,
@@ -43,6 +46,7 @@ import {
   deletePostAsAdmin,
   fetchUserLikeState,
   loadPublicMembers,
+  submitReport,
   syncUserProfile,
   toggleLikePost,
   togglePinPost,
@@ -74,6 +78,8 @@ export default function App() {
   const [editingPost, setEditingPost] = useState<PostItem | null>(null);
   const [selectedPostId, setSelectedPostId] = useState<string | null>(null);
   const [postToDelete, setPostToDelete] = useState<PostItem | null>(null);
+  const [reportTarget, setReportTarget] = useState<ReportTargetPayload | null>(null);
+  const [pendingReportsCount, setPendingReportsCount] = useState(0);
   const [pendingReflection, setPendingReflection] = useState<PendingReflectionAction | null>(null);
   const [actionMessage, setActionMessage] = useState('');
 
@@ -178,6 +184,33 @@ export default function App() {
       .finally(() => setMembersLoading(false));
   }, [authReady, user?.uid, user?.emailVerified, activeSection === 'members']);
 
+  // Live pending reports count for Admins
+  useEffect(() => {
+    if (!authReady || !user || !user.emailVerified || !isAdmin) {
+      setPendingReportsCount(0);
+      return;
+    }
+
+    const path = 'reports';
+    const pendingQuery = query(
+      collection(db, path),
+      where('status', '==', 'pending'),
+      limit(100),
+    );
+
+    const unsubscribe = onSnapshot(
+      pendingQuery,
+      (snapshot) => {
+        setPendingReportsCount(snapshot.size);
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, path);
+      },
+    );
+
+    return unsubscribe;
+  }, [authReady, user?.uid, user?.emailVerified, isAdmin]);
+
   const selectedPost = useMemo(
     () => posts.find((p) => p.id === selectedPostId) || null,
     [posts, selectedPostId],
@@ -248,10 +281,21 @@ export default function App() {
     content: string;
     category: PostCategory;
     isPinned: boolean;
+    photoFile: File | null;
+    removePhoto: boolean;
   }) => {
     if (!user) return;
     if (editingPost) {
-      await updatePost(editingPost.id, data, isAdmin);
+      await updatePost(
+        editingPost.id,
+        {
+          ...data,
+          existingImageUrl: editingPost.imageUrl,
+          existingMediaId: editingPost.mediaId,
+        },
+        isAdmin,
+        user,
+      );
       showToast('게시글이 수정되었습니다.');
     } else {
       await createPost(user, data, isAdmin);
@@ -289,7 +333,7 @@ export default function App() {
 
   const handleConfirmDelete = async (postId: string) => {
     if (!isAdmin) return;
-    await deletePostAsAdmin(postId);
+    await deletePostAsAdmin(postId, postToDelete?.mediaId);
     if (selectedPostId === postId) {
       setSelectedPostId(null);
     }
@@ -372,6 +416,11 @@ export default function App() {
                   }`}
                 >
                   관리자 설정
+                  {pendingReportsCount > 0 && (
+                    <span className="ml-1 tabular-nums font-semibold text-rose-600">
+                      ({pendingReportsCount})
+                    </span>
+                  )}
                 </button>
               )}
             </nav>
@@ -542,7 +591,17 @@ export default function App() {
               </div>
 
               {activeSection === 'admin' && isAdmin ? (
-                <AdminPanel currentAdminUid={user.uid} />
+                <AdminPanel
+                  currentAdminUid={user.uid}
+                  onOpenPost={(postId) => {
+                    const exists = posts.some((p) => p.id === postId);
+                    if (!exists) {
+                      showToast('이미 삭제되었거나 존재하지 않는 게시글입니다.');
+                      return;
+                    }
+                    setSelectedPostId(postId);
+                  }}
+                />
               ) : activeSection === 'members' ? (
                 <section className="rounded-2xl bg-white border border-slate-200 p-6">
                   <div className="flex items-center justify-between pb-4 border-b border-slate-100">
@@ -738,36 +797,67 @@ export default function App() {
                               <p className="mt-1.5 text-sm text-slate-600 leading-relaxed line-clamp-3 whitespace-pre-line">
                                 {post.content}
                               </p>
+                              {(post.imageUrl || post.mediaId) && (
+                                <PostMediaImage
+                                  imageUrl={post.imageUrl}
+                                  mediaId={post.mediaId}
+                                  alt={post.title}
+                                  className="mt-3 max-h-72"
+                                />
+                              )}
                             </button>
 
-                            {/* Bottom Actions: Empathy & Comments */}
-                            <div className="mt-4 pt-3 border-t border-slate-100 flex items-center gap-3">
-                              <button
-                                type="button"
-                                onClick={() => void handleLikeIntent(post)}
-                                aria-pressed={isLiked}
-                                className={`min-h-[40px] inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-                                  isLiked
-                                    ? 'bg-rose-50 text-rose-600'
-                                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                                }`}
-                              >
-                                <Heart
-                                  className={`h-4 w-4 ${isLiked ? 'fill-rose-600 text-rose-600' : ''}`}
-                                />
-                                <span>공감</span>
-                                <span className="tabular-nums font-semibold">{post.likeCount}</span>
-                              </button>
+                            {/* Bottom Actions: Empathy, Comments & Report */}
+                            <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
+                              <div className="flex items-center gap-3">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleLikeIntent(post)}
+                                  aria-pressed={isLiked}
+                                  className={`min-h-[40px] inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                                    isLiked
+                                      ? 'bg-rose-50 text-rose-600'
+                                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                                  }`}
+                                >
+                                  <Heart
+                                    className={`h-4 w-4 ${isLiked ? 'fill-rose-600 text-rose-600' : ''}`}
+                                  />
+                                  <span>공감</span>
+                                  <span className="tabular-nums font-semibold">{post.likeCount}</span>
+                                </button>
 
-                              <button
-                                type="button"
-                                onClick={() => setSelectedPostId(post.id)}
-                                className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
-                              >
-                                <MessageCircle className="h-4 w-4" />
-                                <span>댓글</span>
-                                <span className="tabular-nums font-semibold">{post.commentCount}</span>
-                              </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedPostId(post.id)}
+                                  className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
+                                >
+                                  <MessageCircle className="h-4 w-4" />
+                                  <span>댓글</span>
+                                  <span className="tabular-nums font-semibold">{post.commentCount}</span>
+                                </button>
+                              </div>
+
+                              {post.authorId !== user.uid && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setReportTarget({
+                                      targetType: 'post',
+                                      targetId: post.id,
+                                      postId: post.id,
+                                      targetTitle: post.title,
+                                      targetAuthorId: post.authorId,
+                                      targetAuthorName: post.authorName,
+                                    })
+                                  }
+                                  aria-label="게시글 신고"
+                                  className="min-h-[40px] inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium text-slate-400 hover:bg-amber-50 hover:text-amber-700 transition-colors cursor-pointer"
+                                >
+                                  <Flag className="h-3.5 w-3.5" />
+                                  <span>신고</span>
+                                </button>
+                              )}
                             </div>
                           </article>
                         );
@@ -914,7 +1004,9 @@ export default function App() {
                 }`}
               >
                 <Shield className="h-5 w-5" />
-                <span className="text-[10px] font-medium">관리자</span>
+                <span className="text-[10px] font-medium tabular-nums">
+                  {pendingReportsCount > 0 ? `관리자 (${pendingReportsCount})` : '관리자'}
+                </span>
               </button>
             ) : (
               <button
@@ -975,6 +1067,21 @@ export default function App() {
         }}
         onTogglePin={handleTogglePin}
         onRequestDeletePost={(post) => setPostToDelete(post)}
+        onReport={(target) => setReportTarget(target)}
+      />
+
+      <ReportModal
+        target={reportTarget}
+        onClose={() => setReportTarget(null)}
+        onSubmit={async ({ reason, detail }) => {
+          if (!user || !reportTarget) return;
+          await submitReport(user, {
+            ...reportTarget,
+            reason,
+            detail,
+          });
+          showToast('신고가 관리자에게 접수되었습니다.');
+        }}
       />
 
       <DeleteConfirmModal

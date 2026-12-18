@@ -13,15 +13,19 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
+import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import {
   BOOTSTRAPPED_ADMIN_EMAIL,
   db,
   handleFirestoreError,
   OperationType,
   PostCategory,
+  ReportReason,
+  storage,
   VALIDATION_LIMITS,
 } from '../firebase';
-import { AdminMemberItem, PublicUserItem } from '../types';
+import { AdminMemberItem, PublicUserItem, ReportItem, ReportTargetType } from '../types';
+import { compressImageFile } from '../utils/imageProcessor';
 
 function sanitizeDisplayName(user: User): string {
   const raw = user.displayName || user.email?.split('@')[0] || '반 친구';
@@ -31,6 +35,50 @@ function sanitizeDisplayName(user: User): string {
 
 function sanitizePhotoUrl(url: string | null): string {
   return (url || '').trim().slice(0, 500);
+}
+
+interface UploadedPhotoResult {
+  imageUrl: string;
+  mediaDoc: {
+    mediaId: string;
+    dataUrl: string;
+    mimeType: 'image/jpeg';
+  } | null;
+}
+
+async function preparePostPhoto(
+  postId: string,
+  file: File,
+): Promise<UploadedPhotoResult> {
+  const compressed = await compressImageFile(file);
+
+  try {
+    const fileRef = ref(storage, `posts/${postId}/${Date.now()}.jpg`);
+    const uploadPromise = uploadBytes(fileRef, compressed.blob, {
+      contentType: compressed.mimeType,
+    }).then((snap) => getDownloadURL(snap.ref));
+
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      window.setTimeout(() => reject(new Error('Storage upload timeout')), 4500);
+    });
+
+    const downloadUrl = await Promise.race([uploadPromise, timeoutPromise]);
+    if (downloadUrl && downloadUrl.length <= 500) {
+      return { imageUrl: downloadUrl, mediaDoc: null };
+    }
+  } catch {
+    // Fallback to separate post_media document when Storage rules/bucket are not enabled yet
+  }
+
+  const mediaRef = doc(collection(db, 'post_media'));
+  return {
+    imageUrl: '',
+    mediaDoc: {
+      mediaId: mediaRef.id,
+      dataUrl: compressed.dataUrl,
+      mimeType: compressed.mimeType,
+    },
+  };
 }
 
 export async function syncUserProfile(user: User): Promise<void> {
@@ -117,6 +165,7 @@ export async function createPost(
     content: string;
     category: PostCategory;
     isPinned: boolean;
+    photoFile?: File | null;
   },
   isAdmin: boolean,
 ): Promise<string> {
@@ -132,14 +181,36 @@ export async function createPost(
   const postRef = doc(collection(db, 'posts'));
   const path = `posts/${postRef.id}`;
 
+  let imageUrl = '';
+  let mediaDoc: UploadedPhotoResult['mediaDoc'] = null;
+  if (input.photoFile) {
+    const prepared = await preparePostPhoto(postRef.id, input.photoFile);
+    imageUrl = prepared.imageUrl;
+    mediaDoc = prepared.mediaDoc;
+  }
+
   try {
-    await setDoc(postRef, {
+    const batch = writeBatch(db);
+    if (mediaDoc) {
+      batch.set(doc(db, 'post_media', mediaDoc.mediaId), {
+        mediaId: mediaDoc.mediaId,
+        postId: postRef.id,
+        authorId: user.uid,
+        mimeType: mediaDoc.mimeType,
+        dataUrl: mediaDoc.dataUrl,
+        createdAt: serverTimestamp(),
+      });
+    }
+
+    batch.set(postRef, {
       title,
       content,
       category,
       authorId: user.uid,
       authorName: sanitizeDisplayName(user),
       authorPhoto: sanitizePhotoUrl(user.photoURL),
+      imageUrl,
+      mediaId: mediaDoc ? mediaDoc.mediaId : '',
       likeCount: 0,
       commentCount: 0,
       isPinned,
@@ -147,6 +218,8 @@ export async function createPost(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+
+    await batch.commit();
     return postRef.id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -159,8 +232,13 @@ export async function updatePost(
     title: string;
     content: string;
     category: PostCategory;
+    photoFile?: File | null;
+    removePhoto?: boolean;
+    existingImageUrl?: string;
+    existingMediaId?: string;
   },
   isAdmin: boolean,
+  user: User,
 ): Promise<void> {
   const title = input.title.trim().slice(0, VALIDATION_LIMITS.POST_TITLE_MAX);
   const content = input.content.trim().slice(0, VALIDATION_LIMITS.POST_CONTENT_MAX);
@@ -171,13 +249,52 @@ export async function updatePost(
   const category: PostCategory = !isAdmin && input.category === '공지' ? '자유' : input.category;
   const path = `posts/${postId}`;
 
+  let nextImageUrl = input.existingImageUrl || '';
+  let nextMediaId = input.existingMediaId || '';
+  let newMediaDoc: UploadedPhotoResult['mediaDoc'] = null;
+  let oldMediaIdToDelete = '';
+
+  if (input.photoFile) {
+    const prepared = await preparePostPhoto(postId, input.photoFile);
+    if (nextMediaId) {
+      oldMediaIdToDelete = nextMediaId;
+    }
+    nextImageUrl = prepared.imageUrl;
+    nextMediaId = prepared.mediaDoc ? prepared.mediaDoc.mediaId : '';
+    newMediaDoc = prepared.mediaDoc;
+  } else if (input.removePhoto) {
+    if (nextMediaId) {
+      oldMediaIdToDelete = nextMediaId;
+    }
+    nextImageUrl = '';
+    nextMediaId = '';
+  }
+
   try {
-    await updateDoc(doc(db, 'posts', postId), {
+    const batch = writeBatch(db);
+    if (newMediaDoc) {
+      batch.set(doc(db, 'post_media', newMediaDoc.mediaId), {
+        mediaId: newMediaDoc.mediaId,
+        postId,
+        authorId: user.uid,
+        mimeType: newMediaDoc.mimeType,
+        dataUrl: newMediaDoc.dataUrl,
+        createdAt: serverTimestamp(),
+      });
+    }
+    if (oldMediaIdToDelete) {
+      batch.delete(doc(db, 'post_media', oldMediaIdToDelete));
+    }
+
+    batch.update(doc(db, 'posts', postId), {
       title,
       content,
       category,
+      imageUrl: nextImageUrl,
+      mediaId: nextMediaId,
       updatedAt: serverTimestamp(),
     });
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -195,7 +312,7 @@ export async function togglePinPost(postId: string, nextPinned: boolean): Promis
   }
 }
 
-export async function deletePostAsAdmin(postId: string): Promise<void> {
+export async function deletePostAsAdmin(postId: string, mediaId?: string): Promise<void> {
   const path = `posts/${postId}`;
   try {
     const postRef = doc(db, 'posts', postId);
@@ -218,6 +335,9 @@ export async function deletePostAsAdmin(postId: string): Promise<void> {
     const batch = writeBatch(db);
     commentsSnap.docs.forEach((d) => batch.delete(d.ref));
     likesSnap.docs.forEach((d) => batch.delete(d.ref));
+    if (mediaId) {
+      batch.delete(doc(db, 'post_media', mediaId));
+    }
     batch.delete(postRef);
     await batch.commit();
   } catch (error) {
@@ -319,6 +439,113 @@ export async function deleteComment(postId: string, commentId: string): Promise<
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
+}
+
+// --- Reporting & Admin Moderation ---
+export async function submitReport(
+  user: User,
+  input: {
+    targetType: ReportTargetType;
+    targetId: string;
+    postId: string;
+    targetTitle: string;
+    targetAuthorId: string;
+    targetAuthorName: string;
+    reason: ReportReason;
+    detail: string;
+  },
+): Promise<string> {
+  const reportRef = doc(collection(db, 'reports'));
+  const path = `reports/${reportRef.id}`;
+  const targetTitle = input.targetTitle.trim().slice(0, 120) || '(내용 없음)';
+  const detail = input.detail.trim().slice(0, VALIDATION_LIMITS.REPORT_DETAIL_MAX);
+
+  try {
+    await setDoc(reportRef, {
+      targetType: input.targetType,
+      targetId: input.targetId,
+      postId: input.postId,
+      targetTitle,
+      targetAuthorId: input.targetAuthorId,
+      targetAuthorName: input.targetAuthorName.trim().slice(0, VALIDATION_LIMITS.DISPLAY_NAME_MAX) || '반 친구',
+      reporterId: user.uid,
+      reporterName: sanitizeDisplayName(user),
+      reason: input.reason,
+      detail,
+      status: 'pending',
+      resolvedBy: '',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return reportRef.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function loadAllReportsForAdmin(): Promise<ReportItem[]> {
+  const path = 'reports';
+  try {
+    const snap = await getDocs(query(collection(db, path), limit(150)));
+    const items: ReportItem[] = snap.docs.map((d) => ({
+      id: d.id,
+      ...(d.data() as Omit<ReportItem, 'id'>),
+    }));
+    return items.sort((a, b) => {
+      if (a.status === 'pending' && b.status !== 'pending') return -1;
+      if (a.status !== 'pending' && b.status === 'pending') return 1;
+      const aMs = a.createdAt ? a.createdAt.toMillis() : 0;
+      const bMs = b.createdAt ? b.createdAt.toMillis() : 0;
+      return bMs - aMs;
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function updateReportStatus(
+  reportId: string,
+  status: 'resolved' | 'dismissed',
+  adminUid: string,
+): Promise<void> {
+  const path = `reports/${reportId}`;
+  try {
+    await updateDoc(doc(db, 'reports', reportId), {
+      status,
+      resolvedBy: adminUid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteReportRecord(reportId: string): Promise<void> {
+  const path = `reports/${reportId}`;
+  try {
+    await deleteDoc(doc(db, 'reports', reportId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function resolveReportAndDeleteTarget(
+  report: ReportItem,
+  adminUid: string,
+): Promise<void> {
+  if (report.targetType === 'post') {
+    const postSnap = await getDoc(doc(db, 'posts', report.postId));
+    if (postSnap.exists()) {
+      const mediaId = String(postSnap.data().mediaId || '');
+      await deletePostAsAdmin(report.postId, mediaId || undefined);
+    }
+  } else {
+    const commentSnap = await getDoc(doc(db, 'posts', report.postId, 'comments', report.targetId));
+    if (commentSnap.exists()) {
+      await deleteComment(report.postId, report.targetId);
+    }
+  }
+  await updateReportStatus(report.id, 'resolved', adminUid);
 }
 
 export async function loadPublicMembers(): Promise<PublicUserItem[]> {
