@@ -51,6 +51,7 @@ export interface PostBanItem {
   reason: string;
   bannedBy: string;
   createdAt: Timestamp | null;
+  expiresAt?: Timestamp | null;
 }
 
 export type ReportTargetType = 'post' | 'comment';

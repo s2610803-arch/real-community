@@ -9,6 +9,7 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  Timestamp,
   updateDoc,
   where,
   writeBatch,
@@ -633,11 +634,16 @@ export async function banUserFromPosting(
   target: { uid: string; displayName: string },
   adminUid: string,
   rawReason = '',
+  durationMinutes: number | null = null,
 ): Promise<void> {
   const path = `post_bans/${target.uid}`;
   const reason = rawReason.trim().slice(0, VALIDATION_LIMITS.POST_BAN_REASON_MAX);
   const displayName =
     target.displayName.trim().slice(0, VALIDATION_LIMITS.DISPLAY_NAME_MAX) || '반 친구';
+  const expiresAt =
+    durationMinutes && durationMinutes > 0
+      ? Timestamp.fromMillis(Date.now() + durationMinutes * 60 * 1000)
+      : null;
 
   try {
     await setDoc(doc(db, 'post_bans', target.uid), {
@@ -646,6 +652,7 @@ export async function banUserFromPosting(
       reason,
       bannedBy: adminUid,
       createdAt: serverTimestamp(),
+      expiresAt,
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);

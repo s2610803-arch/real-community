@@ -443,6 +443,11 @@
           "type": "string",
           "format": "date-time",
           "description": "Server creation timestamp"
+        },
+        "expiresAt": {
+          "type": ["string", "null"],
+          "format": "date-time",
+          "description": "Optional expiration timestamp; null means permanent until lifted by admin"
         }
       },
       "required": ["uid", "displayName", "reason", "bannedBy", "createdAt"]

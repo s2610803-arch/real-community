@@ -40,7 +40,12 @@ service cloud.firestore {
     }
 
     function isPostBanned() {
-      return isVerified() && exists(/databases/$(database)/documents/post_bans/$(request.auth.uid));
+      return isVerified() &&
+        exists(/databases/$(database)/documents/post_bans/$(request.auth.uid)) && (
+          !('expiresAt' in get(/databases/$(database)/documents/post_bans/$(request.auth.uid)).data) ||
+          get(/databases/$(database)/documents/post_bans/$(request.auth.uid)).data.expiresAt == null ||
+          get(/databases/$(database)/documents/post_bans/$(request.auth.uid)).data.expiresAt > request.time
+        );
     }
 
     // --- Entity Validation Blueprints (No existing() or diff() inside) ---
@@ -159,12 +164,13 @@ service cloud.firestore {
 
     function isValidPostBan(data) {
       return data.keys().hasAll(['uid', 'displayName', 'reason', 'bannedBy', 'createdAt']) &&
-      data.keys().hasOnly(['uid', 'displayName', 'reason', 'bannedBy', 'createdAt']) &&
+      data.keys().hasOnly(['uid', 'displayName', 'reason', 'bannedBy', 'createdAt', 'expiresAt']) &&
       isValidId(data.uid) &&
       data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
       data.reason is string && data.reason.size() <= 200 &&
       isValidId(data.bannedBy) &&
-      data.createdAt is timestamp;
+      data.createdAt is timestamp &&
+      (!('expiresAt' in data) || data.expiresAt == null || data.expiresAt is timestamp);
     }
 
     // --- Collection Rules ---
@@ -399,9 +405,18 @@ service cloud.firestore {
         isValidPostBan(incoming()) &&
         incoming().uid == userId &&
         incoming().bannedBy == request.auth.uid &&
-        incoming().createdAt == request.time;
+        incoming().createdAt == request.time &&
+        (!('expiresAt' in incoming()) || incoming().expiresAt == null || incoming().expiresAt > request.time);
 
-      allow update: if false;
+      allow update: if isAdmin() &&
+        isValidId(userId) &&
+        userId != request.auth.uid &&
+        !exists(/databases/$(database)/documents/admins/$(userId)) &&
+        isValidPostBan(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().bannedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        (!('expiresAt' in incoming()) || incoming().expiresAt == null || incoming().expiresAt > request.time);
 
       allow delete: if isAdmin() && isValidId(userId);
     }

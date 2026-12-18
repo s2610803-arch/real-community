@@ -55,7 +55,12 @@ import {
   updatePost,
 } from './services/communityService';
 import { CategoryFilter, MobileSection, PostBanItem, PostItem, PublicUserItem } from './types';
-import { formatKoreanTime } from './utils/dateFormat';
+import {
+  formatKoreanFullDate,
+  formatKoreanTime,
+  formatRemainingTime,
+  isPostBanActive,
+} from './utils/dateFormat';
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -83,6 +88,7 @@ export default function App() {
   const [reportTarget, setReportTarget] = useState<ReportTargetPayload | null>(null);
   const [pendingReportsCount, setPendingReportsCount] = useState(0);
   const [postBanInfo, setPostBanInfo] = useState<PostBanItem | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [pendingReflection, setPendingReflection] = useState<PendingReflectionAction | null>(null);
   const [actionMessage, setActionMessage] = useState('');
 
@@ -239,7 +245,31 @@ export default function App() {
     return unsubscribe;
   }, [authReady, user?.uid, user?.emailVerified]);
 
-  const isPostBanned = !isAdmin && !!postBanInfo;
+  // Keep countdown & automatic expiry live when a timed post restriction is active
+  useEffect(() => {
+    const expiresAt = postBanInfo?.expiresAt;
+    if (!expiresAt) return;
+
+    const current = Date.now();
+    setNowMs(current);
+    const remainingMs = expiresAt.toMillis() - current;
+    if (remainingMs <= 0) return;
+
+    const intervalId = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 30000);
+
+    const expiryTimeoutId = window.setTimeout(() => {
+      setNowMs(Date.now());
+    }, remainingMs + 250);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.clearTimeout(expiryTimeoutId);
+    };
+  }, [postBanInfo?.expiresAt]);
+
+  const isPostBanned = !isAdmin && isPostBanActive(postBanInfo, nowMs);
 
   const selectedPost = useMemo(
     () => posts.find((p) => p.id === selectedPostId) || null,
@@ -642,8 +672,16 @@ export default function App() {
                   <Ban className="h-5 w-5 text-amber-700 shrink-0 mt-0.5" />
                   <div className="space-y-1 text-sm">
                     <p className="font-semibold text-amber-900">
-                      관리자에 의해 새 게시글 작성이 제한된 계정입니다.
+                      {postBanInfo?.expiresAt
+                        ? '관리자에 의해 새 게시글 작성이 일시 제한된 계정입니다.'
+                        : '관리자에 의해 새 게시글 작성이 제한된 계정입니다.'}
                     </p>
+                    {postBanInfo?.expiresAt && (
+                      <p className="text-xs font-medium text-amber-900 tabular-nums">
+                        해제 예정: {formatKoreanFullDate(postBanInfo.expiresAt)} (
+                        {formatRemainingTime(postBanInfo.expiresAt, nowMs)})
+                      </p>
+                    )}
                     {postBanInfo?.reason && (
                       <p className="text-xs text-amber-800">사유: {postBanInfo.reason}</p>
                     )}
