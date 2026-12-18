@@ -24,7 +24,7 @@ import {
   storage,
   VALIDATION_LIMITS,
 } from '../firebase';
-import { AdminMemberItem, PublicUserItem, ReportItem, ReportTargetType } from '../types';
+import { AdminMemberItem, PostBanItem, PublicUserItem, ReportItem, ReportTargetType } from '../types';
 import { compressImageFile } from '../utils/imageProcessor';
 
 function sanitizeDisplayName(user: User): string {
@@ -614,6 +614,48 @@ export async function revokeAdminRole(targetUid: string): Promise<void> {
   const path = `admins/${targetUid}`;
   try {
     await deleteDoc(doc(db, 'admins', targetUid));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function loadPostBannedMembers(): Promise<PostBanItem[]> {
+  const path = 'post_bans';
+  try {
+    const snap = await getDocs(query(collection(db, path), limit(150)));
+    return snap.docs.map((d) => d.data() as PostBanItem);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function banUserFromPosting(
+  target: { uid: string; displayName: string },
+  adminUid: string,
+  rawReason = '',
+): Promise<void> {
+  const path = `post_bans/${target.uid}`;
+  const reason = rawReason.trim().slice(0, VALIDATION_LIMITS.POST_BAN_REASON_MAX);
+  const displayName =
+    target.displayName.trim().slice(0, VALIDATION_LIMITS.DISPLAY_NAME_MAX) || '반 친구';
+
+  try {
+    await setDoc(doc(db, 'post_bans', target.uid), {
+      uid: target.uid,
+      displayName,
+      reason,
+      bannedBy: adminUid,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function unbanUserFromPosting(targetUid: string): Promise<void> {
+  const path = `post_bans/${targetUid}`;
+  try {
+    await deleteDoc(doc(db, 'post_bans', targetUid));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

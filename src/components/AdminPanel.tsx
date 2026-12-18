@@ -1,38 +1,49 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Ban,
   CheckCircle2,
   ExternalLink,
   Flag,
   ShieldCheck,
   ShieldOff,
   Trash2,
+  Unlock,
   Users,
+  X,
   XCircle,
 } from 'lucide-react';
-import { BOOTSTRAPPED_ADMIN_EMAIL } from '../firebase';
+import { BOOTSTRAPPED_ADMIN_EMAIL, VALIDATION_LIMITS } from '../firebase';
 import {
+  banUserFromPosting,
   deleteReportRecord,
   grantAdminRole,
   loadAdminMembers,
   loadAllReportsForAdmin,
+  loadPostBannedMembers,
   loadPrivateEmailsForAdmin,
   loadPublicMembers,
   resolveReportAndDeleteTarget,
   revokeAdminRole,
+  unbanUserFromPosting,
   updateReportStatus,
 } from '../services/communityService';
-import { AdminMemberItem, PublicUserItem, ReportItem } from '../types';
+import { AdminMemberItem, PostBanItem, PublicUserItem, ReportItem } from '../types';
 import { formatKoreanTime } from '../utils/dateFormat';
 
 interface AdminPanelProps {
   currentAdminUid: string;
   onOpenPost: (postId: string) => void;
+  onStatusMessage?: (message: string) => void;
 }
 
 type AdminTab = 'reports' | 'roles';
 type ReportFilter = 'pending' | 'handled' | 'all';
 
-export const AdminPanel: React.FC<AdminPanelProps> = ({ currentAdminUid, onOpenPost }) => {
+export const AdminPanel: React.FC<AdminPanelProps> = ({
+  currentAdminUid,
+  onOpenPost,
+  onStatusMessage,
+}) => {
   const [activeTab, setActiveTab] = useState<AdminTab>('reports');
   const [reportFilter, setReportFilter] = useState<ReportFilter>('pending');
 
@@ -42,9 +53,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ currentAdminUid, onOpenP
 
   const [members, setMembers] = useState<PublicUserItem[]>([]);
   const [admins, setAdmins] = useState<AdminMemberItem[]>([]);
+  const [postBans, setPostBans] = useState<PostBanItem[]>([]);
   const [emailsByUid, setEmailsByUid] = useState<Record<string, string>>({});
   const [membersLoading, setMembersLoading] = useState(true);
   const [busyUid, setBusyUid] = useState<string | null>(null);
+  const [banDraftTarget, setBanDraftTarget] = useState<{ uid: string; displayName: string } | null>(
+    null,
+  );
+  const [banReasonInput, setBanReasonInput] = useState('');
 
   const fetchReports = async () => {
     setReportsLoading(true);
@@ -59,14 +75,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ currentAdminUid, onOpenP
   const fetchMembers = async () => {
     setMembersLoading(true);
     try {
-      const [memberList, adminList, emailMap] = await Promise.all([
+      const [memberList, adminList, emailMap, banList] = await Promise.all([
         loadPublicMembers(),
         loadAdminMembers(),
         loadPrivateEmailsForAdmin(),
+        loadPostBannedMembers(),
       ]);
       setMembers(memberList);
       setAdmins(adminList);
       setEmailsByUid(emailMap);
+      setPostBans(banList);
     } finally {
       setMembersLoading(false);
     }
@@ -88,13 +106,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ currentAdminUid, onOpenP
     return reports;
   }, [reports, reportFilter]);
 
-  const adminUidSet = new Set(admins.map((a) => a.uid));
+  const adminUidSet = useMemo(() => new Set(admins.map((a) => a.uid)), [admins]);
+  const postBanMap = useMemo(() => {
+    const map = new Map<string, PostBanItem>();
+    postBans.forEach((b) => map.set(b.uid, b));
+    return map;
+  }, [postBans]);
 
   const handleResolveDelete = async (report: ReportItem) => {
     setBusyReportId(report.id);
     try {
       await resolveReportAndDeleteTarget(report, currentAdminUid);
       await fetchReports();
+      onStatusMessage?.('신고 대상 삭제 및 처리 완료했습니다.');
     } finally {
       setBusyReportId(null);
     }
@@ -105,6 +129,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ currentAdminUid, onOpenP
     try {
       await updateReportStatus(reportId, 'dismissed', currentAdminUid);
       await fetchReports();
+      onStatusMessage?.('신고를 기각 처리했습니다.');
     } finally {
       setBusyReportId(null);
     }
@@ -125,6 +150,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ currentAdminUid, onOpenP
     try {
       await grantAdminRole(member, currentAdminUid);
       await fetchMembers();
+      onStatusMessage?.(`${member.displayName} 님을 관리자로 지정했습니다.`);
     } finally {
       setBusyUid(null);
     }
@@ -135,6 +161,39 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ currentAdminUid, onOpenP
     try {
       await revokeAdminRole(uid);
       await fetchMembers();
+      onStatusMessage?.('관리자 권한을 해제했습니다.');
+    } finally {
+      setBusyUid(null);
+    }
+  };
+
+  const openBanModal = (target: { uid: string; displayName: string }) => {
+    setBanDraftTarget(target);
+    setBanReasonInput('');
+  };
+
+  const handleConfirmBan = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!banDraftTarget) return;
+    setBusyUid(banDraftTarget.uid);
+    try {
+      await banUserFromPosting(banDraftTarget, currentAdminUid, banReasonInput);
+      const name = banDraftTarget.displayName;
+      setBanDraftTarget(null);
+      setBanReasonInput('');
+      await fetchMembers();
+      onStatusMessage?.(`${name} 계정의 게시글 작성을 제한했습니다.`);
+    } finally {
+      setBusyUid(null);
+    }
+  };
+
+  const handleUnban = async (uid: string, displayName: string) => {
+    setBusyUid(uid);
+    try {
+      await unbanUserFromPosting(uid);
+      await fetchMembers();
+      onStatusMessage?.(`${displayName} 계정의 게시글 작성 제한을 해제했습니다.`);
     } finally {
       setBusyUid(null);
     }
@@ -169,7 +228,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ currentAdminUid, onOpenP
           }`}
         >
           <Users className="h-3.5 w-3.5" />
-          <span>관리자 권한</span>
+          <span>회원 · 권한 관리</span>
+          {postBans.length > 0 && (
+            <span className="tabular-nums font-semibold text-amber-700">({postBans.length})</span>
+          )}
         </button>
       </div>
 
@@ -314,6 +376,38 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ currentAdminUid, onOpenP
                           <span>신고 기록 지우기</span>
                         </button>
                       )}
+
+                      {report.targetAuthorId !== currentAdminUid &&
+                        !adminUidSet.has(report.targetAuthorId) &&
+                        emailsByUid[report.targetAuthorId] !== BOOTSTRAPPED_ADMIN_EMAIL &&
+                        (postBanMap.has(report.targetAuthorId) ? (
+                          <button
+                            type="button"
+                            disabled={busyUid === report.targetAuthorId}
+                            onClick={() =>
+                              void handleUnban(report.targetAuthorId, report.targetAuthorName)
+                            }
+                            className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-50 cursor-pointer"
+                          >
+                            <Unlock className="h-3.5 w-3.5" />
+                            <span>글쓰기 제한 해제</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={busyUid === report.targetAuthorId}
+                            onClick={() =>
+                              openBanModal({
+                                uid: report.targetAuthorId,
+                                displayName: report.targetAuthorName,
+                              })
+                            }
+                            className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-amber-700 hover:bg-amber-50 hover:border-amber-200 disabled:opacity-50 cursor-pointer"
+                          >
+                            <Ban className="h-3.5 w-3.5" />
+                            <span>작성자 글쓰기 제한</span>
+                          </button>
+                        ))}
                     </div>
                   </li>
                 );
@@ -323,16 +417,24 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ currentAdminUid, onOpenP
         </section>
       ) : (
         <section className="rounded-2xl bg-white border border-slate-200 p-6">
-          <div className="flex items-start justify-between gap-4 pb-4 border-b border-slate-100">
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 pb-4 border-b border-slate-100">
             <div>
-              <h2 className="text-lg font-semibold text-slate-900">반 관리자 권한 관리</h2>
+              <h2 className="text-lg font-semibold text-slate-900">회원 권한 및 글쓰기 제한 관리</h2>
               <p className="mt-1 text-sm text-slate-600">
-                부적절한 게시글과 댓글을 삭제하고 신고를 처리할 수 있는 반 관리자(선생님·반장 등)를 지정합니다.
+                반 관리자 권한을 지정하거나, 규칙을 어긴 특정 계정의 새 게시글 작성을 제한할 수 있습니다.
               </p>
             </div>
-            <div className="flex items-center gap-1.5 text-xs font-medium text-slate-500 whitespace-nowrap shrink-0">
+            <div className="flex items-center gap-2 text-xs font-medium text-slate-500 whitespace-nowrap shrink-0">
               <Users className="h-4 w-4" />
               <span className="tabular-nums">{members.length}명</span>
+              {postBans.length > 0 && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="tabular-nums text-amber-700 font-semibold">
+                    글쓰기 제한 {postBans.length}명
+                  </span>
+                </>
+              )}
             </div>
           </div>
 
@@ -346,10 +448,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ currentAdminUid, onOpenP
                 const email = emailsByUid[member.uid] || '';
                 const isOwner = email === BOOTSTRAPPED_ADMIN_EMAIL;
                 const isMemberAdmin = isOwner || adminUidSet.has(member.uid);
+                const banInfo = postBanMap.get(member.uid);
                 const isBusy = busyUid === member.uid;
 
                 return (
-                  <li key={member.uid} className="flex items-center justify-between gap-4 py-3.5">
+                  <li
+                    key={member.uid}
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-3.5"
+                  >
                     <div className="flex items-center gap-3 min-w-0">
                       {member.photoURL ? (
                         <img
@@ -364,20 +470,56 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ currentAdminUid, onOpenP
                         </div>
                       )}
                       <div className="min-w-0">
-                        <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 truncate">
+                        <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-slate-900">
                           <span className="truncate">{member.displayName}</span>
                           {isMemberAdmin && (
                             <span className="text-xs font-medium text-blue-700 shrink-0">
                               {isOwner ? '최고 관리자' : '관리자'}
                             </span>
                           )}
+                          {banInfo && !isMemberAdmin && (
+                            <span className="text-xs font-medium text-amber-700 shrink-0">
+                              · 글쓰기 제한됨
+                            </span>
+                          )}
                         </div>
                         {email && <p className="text-xs text-slate-500 truncate">{email}</p>}
+                        {banInfo && !isMemberAdmin && banInfo.reason && (
+                          <p className="mt-0.5 text-xs text-amber-700 truncate">
+                            제한 사유: {banInfo.reason}
+                          </p>
+                        )}
                       </div>
                     </div>
 
-                    {!isOwner && (
-                      <div className="shrink-0">
+                    {!isOwner && member.uid !== currentAdminUid && (
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {!isMemberAdmin && (
+                          banInfo ? (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleUnban(member.uid, member.displayName)}
+                              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-50 transition-colors cursor-pointer"
+                            >
+                              <Unlock className="h-3.5 w-3.5" />
+                              <span>{isBusy ? '처리 중...' : '글쓰기 제한 해제'}</span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() =>
+                                openBanModal({ uid: member.uid, displayName: member.displayName })
+                              }
+                              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-amber-700 hover:bg-amber-50 hover:border-amber-200 disabled:opacity-50 transition-colors cursor-pointer"
+                            >
+                              <Ban className="h-3.5 w-3.5" />
+                              <span>글쓰기 제한</span>
+                            </button>
+                          )
+                        )}
+
                         {isMemberAdmin ? (
                           <button
                             type="button"
@@ -391,9 +533,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ currentAdminUid, onOpenP
                         ) : (
                           <button
                             type="button"
-                            disabled={isBusy}
+                            disabled={isBusy || !!banInfo}
+                            title={banInfo ? '글쓰기 제한을 먼저 해제해 주세요' : undefined}
                             onClick={() => void handleGrant(member)}
-                            className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-800 disabled:opacity-50 transition-colors cursor-pointer"
+                            className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-800 disabled:opacity-45 transition-colors cursor-pointer"
                           >
                             <ShieldCheck className="h-3.5 w-3.5" />
                             <span>{isBusy ? '처리 중...' : '관리자 지정'}</span>
@@ -407,6 +550,89 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ currentAdminUid, onOpenP
             </ul>
           )}
         </section>
+      )}
+
+      {/* Admin Post Restriction Modal */}
+      {banDraftTarget && (
+        <div
+          className="fixed inset-0 z-[75] flex items-end md:items-center justify-center bg-slate-900/55 backdrop-blur-sm p-0 md:p-4"
+          onClick={() => {
+            if (!busyUid) setBanDraftTarget(null);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="ban-modal-title"
+            className="w-full md:max-w-md rounded-t-3xl md:rounded-2xl bg-white p-6 pb-8 md:pb-6 shadow-2xl border border-slate-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mx-auto mb-3 h-1.5 w-10 rounded-full bg-slate-200 md:hidden" />
+
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-50 text-amber-700 shrink-0">
+                <Ban className="h-5 w-5" />
+              </div>
+              <button
+                type="button"
+                disabled={!!busyUid}
+                onClick={() => setBanDraftTarget(null)}
+                aria-label="닫기"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <h3 id="ban-modal-title" className="mt-4 text-lg font-semibold text-slate-900">
+              게시글 작성 제한 지정
+            </h3>
+            <p className="mt-1 text-sm text-slate-600">
+              <span className="font-semibold text-slate-900">{banDraftTarget.displayName}</span> 계정이
+              새 게시글을 올리지 못하도록 제한합니다. 언제든 다시 해제할 수 있습니다.
+            </p>
+
+            <form onSubmit={handleConfirmBan} className="mt-4 space-y-4">
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label htmlFor="ban-reason-input" className="text-xs font-medium text-slate-600">
+                    제한 사유 (선택 · 해당 사용자에게 표시됨)
+                  </label>
+                  <span className="text-xs text-slate-400 tabular-nums">
+                    {banReasonInput.length}/{VALIDATION_LIMITS.POST_BAN_REASON_MAX}
+                  </span>
+                </div>
+                <input
+                  id="ban-reason-input"
+                  type="text"
+                  value={banReasonInput}
+                  maxLength={VALIDATION_LIMITS.POST_BAN_REASON_MAX}
+                  onChange={(e) => setBanReasonInput(e.target.value)}
+                  placeholder="예: 도배 및 부적절한 게시글 반복 작성"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-1">
+                <button
+                  type="button"
+                  disabled={!!busyUid}
+                  onClick={() => setBanDraftTarget(null)}
+                  className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 bg-white text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  취소
+                </button>
+                <button
+                  type="submit"
+                  disabled={!!busyUid}
+                  className="min-h-[44px] px-5 py-2 rounded-xl bg-amber-600 text-sm font-medium text-white hover:bg-amber-700 disabled:opacity-60 cursor-pointer"
+                >
+                  {busyUid ? '적용 중...' : '글쓰기 제한 적용'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );

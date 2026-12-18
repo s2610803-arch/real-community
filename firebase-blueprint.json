@@ -407,6 +407,45 @@
         }
       },
       "required": ["uid", "displayName", "addedBy", "createdAt"]
+    },
+    "PostBan": {
+      "title": "PostBan",
+      "description": "Account restricted by an admin from creating new posts.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Restricted user Firebase UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Restricted user display name",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "reason": {
+          "type": "string",
+          "description": "Optional reason for post restriction",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "bannedBy": {
+          "type": "string",
+          "description": "UID of admin who applied the restriction",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        }
+      },
+      "required": ["uid", "displayName", "reason", "bannedBy", "createdAt"]
     }
   },
   "firestore": {
@@ -441,6 +480,10 @@
     "/admins/{adminId}": {
       "schema": { "$ref": "#/entities/AdminMember" },
       "description": "Class community moderators/admins."
+    },
+    "/post_bans/{userId}": {
+      "schema": { "$ref": "#/entities/PostBan" },
+      "description": "Users restricted by admins from creating posts."
     }
   }
 }

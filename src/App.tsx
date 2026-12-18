@@ -2,12 +2,14 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import {
   collection,
+  doc,
   limit,
   onSnapshot,
   query,
   where,
 } from 'firebase/firestore';
 import {
+  Ban,
   Flag,
   Heart,
   Home,
@@ -52,7 +54,7 @@ import {
   togglePinPost,
   updatePost,
 } from './services/communityService';
-import { CategoryFilter, MobileSection, PostItem, PublicUserItem } from './types';
+import { CategoryFilter, MobileSection, PostBanItem, PostItem, PublicUserItem } from './types';
 import { formatKoreanTime } from './utils/dateFormat';
 
 export default function App() {
@@ -80,6 +82,7 @@ export default function App() {
   const [postToDelete, setPostToDelete] = useState<PostItem | null>(null);
   const [reportTarget, setReportTarget] = useState<ReportTargetPayload | null>(null);
   const [pendingReportsCount, setPendingReportsCount] = useState(0);
+  const [postBanInfo, setPostBanInfo] = useState<PostBanItem | null>(null);
   const [pendingReflection, setPendingReflection] = useState<PendingReflectionAction | null>(null);
   const [actionMessage, setActionMessage] = useState('');
 
@@ -211,6 +214,33 @@ export default function App() {
     return unsubscribe;
   }, [authReady, user?.uid, user?.emailVerified, isAdmin]);
 
+  // Live current user's post-ban status
+  useEffect(() => {
+    if (!authReady || !user || !user.emailVerified) {
+      setPostBanInfo(null);
+      return;
+    }
+
+    const path = `post_bans/${user.uid}`;
+    const unsubscribe = onSnapshot(
+      doc(db, 'post_bans', user.uid),
+      (snapshot) => {
+        if (snapshot.exists()) {
+          setPostBanInfo(snapshot.data() as PostBanItem);
+        } else {
+          setPostBanInfo(null);
+        }
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.GET, path);
+      },
+    );
+
+    return unsubscribe;
+  }, [authReady, user?.uid, user?.emailVerified]);
+
+  const isPostBanned = !isAdmin && !!postBanInfo;
+
   const selectedPost = useMemo(
     () => posts.find((p) => p.id === selectedPostId) || null,
     [posts, selectedPostId],
@@ -276,6 +306,15 @@ export default function App() {
     setActiveSection('feed');
   };
 
+  const openComposerForNew = () => {
+    if (isPostBanned) {
+      showToast('관리자에 의해 게시글 작성이 제한된 계정입니다.');
+      return;
+    }
+    setEditingPost(null);
+    setComposerOpen(true);
+  };
+
   const handleSavePost = async (data: {
     title: string;
     content: string;
@@ -298,6 +337,9 @@ export default function App() {
       );
       showToast('게시글이 수정되었습니다.');
     } else {
+      if (isPostBanned) {
+        throw new Error('관리자에 의해 게시글 작성이 제한된 계정입니다.');
+      }
       await createPost(user, data, isAdmin);
       showToast('새 게시글이 등록되었습니다.');
     }
@@ -433,14 +475,15 @@ export default function App() {
             {user ? (
               <button
                 type="button"
-                onClick={() => {
-                  setEditingPost(null);
-                  setComposerOpen(true);
-                }}
-                className="min-h-[40px] inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                onClick={openComposerForNew}
+                className={`min-h-[40px] inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  isPostBanned
+                    ? 'border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                    : 'bg-blue-700 text-white hover:bg-blue-800'
+                }`}
               >
-                <PenSquare className="h-4 w-4" />
-                <span>글쓰기</span>
+                {isPostBanned ? <Ban className="h-4 w-4" /> : <PenSquare className="h-4 w-4" />}
+                <span>{isPostBanned ? '작성 제한됨' : '글쓰기'}</span>
               </button>
             ) : (
               <button
@@ -466,14 +509,15 @@ export default function App() {
           {user ? (
             <button
               type="button"
-              onClick={() => {
-                setEditingPost(null);
-                setComposerOpen(true);
-              }}
-              className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-medium text-white whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={openComposerForNew}
+              className={`min-h-[36px] inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                isPostBanned
+                  ? 'border border-amber-200 bg-amber-50 text-amber-800'
+                  : 'bg-blue-700 text-white'
+              }`}
             >
-              <PenSquare className="h-3.5 w-3.5" />
-              <span>글쓰기</span>
+              {isPostBanned ? <Ban className="h-3.5 w-3.5" /> : <PenSquare className="h-3.5 w-3.5" />}
+              <span>{isPostBanned ? '제한됨' : '글쓰기'}</span>
             </button>
           ) : (
             <button
@@ -590,6 +634,26 @@ export default function App() {
                 </div>
               </div>
 
+              {isPostBanned && (
+                <div
+                  role="status"
+                  className="rounded-2xl bg-amber-50 border border-amber-200 px-5 py-4 flex items-start gap-3"
+                >
+                  <Ban className="h-5 w-5 text-amber-700 shrink-0 mt-0.5" />
+                  <div className="space-y-1 text-sm">
+                    <p className="font-semibold text-amber-900">
+                      관리자에 의해 새 게시글 작성이 제한된 계정입니다.
+                    </p>
+                    {postBanInfo?.reason && (
+                      <p className="text-xs text-amber-800">사유: {postBanInfo.reason}</p>
+                    )}
+                    <p className="text-xs text-amber-800/90">
+                      게시글 열람과 공감·댓글 참여는 가능하며, 해제 문의는 반 관리자에게 요청해 주세요.
+                    </p>
+                  </div>
+                </div>
+              )}
+
               {activeSection === 'admin' && isAdmin ? (
                 <AdminPanel
                   currentAdminUid={user.uid}
@@ -601,6 +665,7 @@ export default function App() {
                     }
                     setSelectedPostId(postId);
                   }}
+                  onStatusMessage={showToast}
                 />
               ) : activeSection === 'members' ? (
                 <section className="rounded-2xl bg-white border border-slate-200 p-6">
@@ -714,17 +779,16 @@ export default function App() {
                       <p className="mt-1.5 text-sm text-slate-500">
                         첫 번째 게시글을 작성해 반 친구들과 이야기를 시작해 보세요.
                       </p>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingPost(null);
-                          setComposerOpen(true);
-                        }}
-                        className="mt-5 min-h-[44px] inline-flex items-center gap-2 rounded-xl bg-blue-700 px-5 py-2.5 text-sm font-medium text-white hover:bg-blue-800 transition-colors cursor-pointer"
-                      >
-                        <PenSquare className="h-4 w-4" />
-                        <span>첫 게시글 작성하기</span>
-                      </button>
+                      {!isPostBanned && (
+                        <button
+                          type="button"
+                          onClick={openComposerForNew}
+                          className="mt-5 min-h-[44px] inline-flex items-center gap-2 rounded-xl bg-blue-700 px-5 py-2.5 text-sm font-medium text-white hover:bg-blue-800 transition-colors cursor-pointer"
+                        >
+                          <PenSquare className="h-4 w-4" />
+                          <span>첫 게시글 작성하기</span>
+                        </button>
+                      )}
                     </div>
                   ) : (
                     <div className="space-y-3.5">
@@ -1011,14 +1075,15 @@ export default function App() {
             ) : (
               <button
                 type="button"
-                onClick={() => {
-                  setEditingPost(null);
-                  setComposerOpen(true);
-                }}
-                className="min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-slate-500 hover:text-blue-700 cursor-pointer"
+                onClick={openComposerForNew}
+                className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+                  isPostBanned ? 'text-amber-700' : 'text-slate-500 hover:text-blue-700'
+                }`}
               >
-                <PenSquare className="h-5 w-5" />
-                <span className="text-[10px] font-medium">글쓰기</span>
+                {isPostBanned ? <Ban className="h-5 w-5" /> : <PenSquare className="h-5 w-5" />}
+                <span className="text-[10px] font-medium">
+                  {isPostBanned ? '제한됨' : '글쓰기'}
+                </span>
               </button>
             )}
           </div>

@@ -45,6 +45,14 @@ export interface AdminMemberItem {
   createdAt: Timestamp | null;
 }
 
+export interface PostBanItem {
+  uid: string;
+  displayName: string;
+  reason: string;
+  bannedBy: string;
+  createdAt: Timestamp | null;
+}
+
 export type ReportTargetType = 'post' | 'comment';
 export type ReportStatus = 'pending' | 'resolved' | 'dismissed';
 
