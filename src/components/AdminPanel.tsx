@@ -9,7 +9,9 @@ import {
   ShieldOff,
   Trash2,
   Unlock,
+  UserCheck,
   Users,
+  UserX,
   X,
   XCircle,
 } from 'lucide-react';
@@ -18,17 +20,26 @@ import {
   banUserFromPosting,
   deleteReportRecord,
   grantAdminRole,
+  kickUserAccount,
   loadAdminMembers,
   loadAllReportsForAdmin,
+  loadKickedUsers,
   loadPostBannedMembers,
   loadPrivateEmailsForAdmin,
   loadPublicMembers,
   resolveReportAndDeleteTarget,
+  restoreKickedUser,
   revokeAdminRole,
   unbanUserFromPosting,
   updateReportStatus,
 } from '../services/communityService';
-import { AdminMemberItem, PostBanItem, PublicUserItem, ReportItem } from '../types';
+import {
+  AdminMemberItem,
+  KickedUserItem,
+  PostBanItem,
+  PublicUserItem,
+  ReportItem,
+} from '../types';
 import {
   formatKoreanShortDateTime,
   formatKoreanTime,
@@ -38,8 +49,10 @@ import {
 
 interface AdminPanelProps {
   currentAdminUid: string;
+  currentAdminEmail: string;
   onOpenPost: (postId: string) => void;
   onStatusMessage?: (message: string) => void;
+  onMemberListChanged?: () => void;
 }
 
 type AdminTab = 'reports' | 'roles';
@@ -61,9 +74,13 @@ const BAN_DURATION_PRESETS: { key: BanDurationPreset; label: string; minutes: nu
 
 export const AdminPanel: React.FC<AdminPanelProps> = ({
   currentAdminUid,
+  currentAdminEmail,
   onOpenPost,
   onStatusMessage,
+  onMemberListChanged,
 }) => {
+  const isBootstrappedOwner = currentAdminEmail === BOOTSTRAPPED_ADMIN_EMAIL;
+
   const [activeTab, setActiveTab] = useState<AdminTab>('reports');
   const [reportFilter, setReportFilter] = useState<ReportFilter>('pending');
 
@@ -74,6 +91,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [members, setMembers] = useState<PublicUserItem[]>([]);
   const [admins, setAdmins] = useState<AdminMemberItem[]>([]);
   const [postBans, setPostBans] = useState<PostBanItem[]>([]);
+  const [kickedUsers, setKickedUsers] = useState<KickedUserItem[]>([]);
   const [emailsByUid, setEmailsByUid] = useState<Record<string, string>>({});
   const [membersLoading, setMembersLoading] = useState(true);
   const [busyUid, setBusyUid] = useState<string | null>(null);
@@ -85,6 +103,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [customAmount, setCustomAmount] = useState('2');
   const [customUnit, setCustomUnit] = useState<CustomDurationUnit>('hours');
   const [banModalError, setBanModalError] = useState('');
+  const [kickDraftTarget, setKickDraftTarget] = useState<{ uid: string; displayName: string } | null>(
+    null,
+  );
+  const [kickReasonInput, setKickReasonInput] = useState('');
 
   const fetchReports = async () => {
     setReportsLoading(true);
@@ -99,16 +121,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const fetchMembers = async () => {
     setMembersLoading(true);
     try {
-      const [memberList, adminList, emailMap, banList] = await Promise.all([
+      const [memberList, adminList, emailMap, banList, kickedList] = await Promise.all([
         loadPublicMembers(),
         loadAdminMembers(),
         loadPrivateEmailsForAdmin(),
         loadPostBannedMembers(),
+        isBootstrappedOwner ? loadKickedUsers() : Promise.resolve([]),
       ]);
       setMembers(memberList);
       setAdmins(adminList);
       setEmailsByUid(emailMap);
       setPostBans(banList);
+      setKickedUsers(kickedList);
     } finally {
       setMembersLoading(false);
     }
@@ -117,7 +141,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   useEffect(() => {
     void fetchReports();
     void fetchMembers();
-  }, []);
+  }, [isBootstrappedOwner]);
 
   const pendingCount = useMemo(
     () => reports.filter((r) => r.status === 'pending').length,
@@ -131,6 +155,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   }, [reports, reportFilter]);
 
   const adminUidSet = useMemo(() => new Set(admins.map((a) => a.uid)), [admins]);
+  const kickedUidSet = useMemo(() => new Set(kickedUsers.map((k) => k.uid)), [kickedUsers]);
   const activePostBanMap = useMemo(() => {
     const map = new Map<string, PostBanItem>();
     const now = Date.now();
@@ -258,6 +283,41 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       await unbanUserFromPosting(uid);
       await fetchMembers();
       onStatusMessage?.(`${displayName} 계정의 게시글 작성 제한을 해제했습니다.`);
+    } finally {
+      setBusyUid(null);
+    }
+  };
+
+  const openKickModal = (target: { uid: string; displayName: string }) => {
+    if (!isBootstrappedOwner) return;
+    setKickDraftTarget(target);
+    setKickReasonInput('');
+  };
+
+  const handleConfirmKick = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!kickDraftTarget || !isBootstrappedOwner) return;
+    setBusyUid(kickDraftTarget.uid);
+    try {
+      await kickUserAccount(kickDraftTarget, currentAdminUid, kickReasonInput);
+      const name = kickDraftTarget.displayName;
+      setKickDraftTarget(null);
+      setKickReasonInput('');
+      await fetchMembers();
+      onMemberListChanged?.();
+      onStatusMessage?.(`${name} 계정을 추방하고 우리반 친구들 목록에서 삭제했습니다.`);
+    } finally {
+      setBusyUid(null);
+    }
+  };
+
+  const handleRestoreKick = async (uid: string, displayName: string) => {
+    if (!isBootstrappedOwner) return;
+    setBusyUid(uid);
+    try {
+      await restoreKickedUser(uid);
+      await fetchMembers();
+      onStatusMessage?.(`${displayName} 계정의 추방을 해제했습니다. 다시 로그인하면 목록에 표시됩니다.`);
     } finally {
       setBusyUid(null);
     }
@@ -446,6 +506,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       {report.targetAuthorId !== currentAdminUid &&
                         !adminUidSet.has(report.targetAuthorId) &&
                         emailsByUid[report.targetAuthorId] !== BOOTSTRAPPED_ADMIN_EMAIL &&
+                        !kickedUidSet.has(report.targetAuthorId) &&
                         (activePostBanMap.has(report.targetAuthorId) ? (
                           <button
                             type="button"
@@ -472,6 +533,30 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           >
                             <Ban className="h-3.5 w-3.5" />
                             <span>작성자 글쓰기 제한</span>
+                          </button>
+                        ))}
+
+                      {isBootstrappedOwner &&
+                        report.targetAuthorId !== currentAdminUid &&
+                        emailsByUid[report.targetAuthorId] !== BOOTSTRAPPED_ADMIN_EMAIL &&
+                        (kickedUidSet.has(report.targetAuthorId) ? (
+                          <span className="text-xs font-medium text-rose-600 px-2">
+                            추방된 계정
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={busyUid === report.targetAuthorId}
+                            onClick={() =>
+                              openKickModal({
+                                uid: report.targetAuthorId,
+                                displayName: report.targetAuthorName,
+                              })
+                            }
+                            className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-white px-3 py-1.5 text-xs font-medium text-rose-600 hover:bg-rose-50 disabled:opacity-50 cursor-pointer"
+                          >
+                            <UserX className="h-3.5 w-3.5" />
+                            <span>계정 추방</span>
                           </button>
                         ))}
                     </div>
@@ -612,8 +697,80 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                             <span>{isBusy ? '처리 중...' : '관리자 지정'}</span>
                           </button>
                         )}
+
+                        {isBootstrappedOwner && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() =>
+                              openKickModal({ uid: member.uid, displayName: member.displayName })
+                            }
+                            className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-white px-3.5 py-2 text-xs font-medium text-rose-600 hover:bg-rose-50 disabled:opacity-50 transition-colors cursor-pointer"
+                          >
+                            <UserX className="h-3.5 w-3.5" />
+                            <span>추방</span>
+                          </button>
+                        )}
                       </div>
                     )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+      )}
+
+      {activeTab === 'roles' && isBootstrappedOwner && (
+        <section className="rounded-2xl bg-white border border-slate-200 p-6">
+          <div className="flex items-start justify-between gap-4 pb-4 border-b border-slate-100">
+            <div>
+              <h3 className="text-base font-semibold text-slate-900">추방된 계정 관리</h3>
+              <p className="mt-1 text-xs text-slate-600">
+                최고 관리자만 실행·확인할 수 있습니다. 추방된 계정은 커뮤니티 접근이 차단되며 우리반 친구들 목록에서 삭제됩니다.
+              </p>
+            </div>
+            <span className="text-xs font-semibold text-slate-500 tabular-nums shrink-0">
+              {kickedUsers.length}명
+            </span>
+          </div>
+
+          {kickedUsers.length === 0 ? (
+            <p className="py-6 text-center text-sm text-slate-500">추방된 계정이 없습니다.</p>
+          ) : (
+            <ul className="divide-y divide-slate-100 mt-2">
+              {kickedUsers.map((item) => {
+                const email = emailsByUid[item.uid] || '';
+                const isBusy = busyUid === item.uid;
+                return (
+                  <li
+                    key={item.uid}
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-3.5"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-slate-900">
+                        <span className="truncate">{item.displayName}</span>
+                        <span className="text-xs font-medium text-rose-600 shrink-0">
+                          · {formatKoreanTime(item.createdAt)} 추방됨
+                        </span>
+                      </div>
+                      {email && <p className="text-xs text-slate-500 truncate">{email}</p>}
+                      {item.reason && (
+                        <p className="mt-0.5 text-xs text-slate-600 truncate">
+                          사유: {item.reason}
+                        </p>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void handleRestoreKick(item.uid, item.displayName)}
+                      className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 shrink-0 cursor-pointer"
+                    >
+                      <UserCheck className="h-3.5 w-3.5" />
+                      <span>{isBusy ? '처리 중...' : '추방 해제'}</span>
+                    </button>
                   </li>
                 );
               })}
@@ -782,6 +939,90 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   className="min-h-[44px] px-5 py-2 rounded-xl bg-amber-600 text-sm font-medium text-white hover:bg-amber-700 disabled:opacity-60 cursor-pointer"
                 >
                   {busyUid ? '적용 중...' : '글쓰기 제한 적용'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Owner-Only Account Expulsion Modal */}
+      {kickDraftTarget && isBootstrappedOwner && (
+        <div
+          className="fixed inset-0 z-[75] flex items-end md:items-center justify-center bg-slate-900/55 backdrop-blur-sm p-0 md:p-4"
+          onClick={() => {
+            if (!busyUid) setKickDraftTarget(null);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="kick-modal-title"
+            className="w-full md:max-w-md rounded-t-3xl md:rounded-2xl bg-white p-6 pb-8 md:pb-6 shadow-2xl border border-slate-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mx-auto mb-3 h-1.5 w-10 rounded-full bg-slate-200 md:hidden" />
+
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-rose-50 text-rose-600 shrink-0">
+                <UserX className="h-5 w-5" />
+              </div>
+              <button
+                type="button"
+                disabled={!!busyUid}
+                onClick={() => setKickDraftTarget(null)}
+                aria-label="닫기"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <h3 id="kick-modal-title" className="mt-4 text-lg font-semibold text-slate-900">
+              계정 추방하기
+            </h3>
+            <p className="mt-1 text-sm text-slate-600 leading-relaxed">
+              <span className="font-semibold text-slate-900">{kickDraftTarget.displayName}</span>{' '}
+              계정을 추방하면 8반 커뮤니티 접근이 즉시 차단되고,{' '}
+              <span className="font-medium text-slate-800">우리반 친구들</span> 목록에서도 삭제됩니다.
+            </p>
+
+            <form onSubmit={handleConfirmKick} className="mt-4 space-y-4">
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label htmlFor="kick-reason-input" className="text-xs font-medium text-slate-600">
+                    추방 사유 (선택)
+                  </label>
+                  <span className="text-xs text-slate-400 tabular-nums">
+                    {kickReasonInput.length}/{VALIDATION_LIMITS.POST_BAN_REASON_MAX}
+                  </span>
+                </div>
+                <input
+                  id="kick-reason-input"
+                  type="text"
+                  value={kickReasonInput}
+                  maxLength={VALIDATION_LIMITS.POST_BAN_REASON_MAX}
+                  onChange={(e) => setKickReasonInput(e.target.value)}
+                  placeholder="예: 지속적인 커뮤니티 규칙 위반"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-1">
+                <button
+                  type="button"
+                  disabled={!!busyUid}
+                  onClick={() => setKickDraftTarget(null)}
+                  className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 bg-white text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  취소
+                </button>
+                <button
+                  type="submit"
+                  disabled={!!busyUid}
+                  className="min-h-[44px] px-5 py-2 rounded-xl bg-rose-600 text-sm font-medium text-white hover:bg-rose-700 disabled:opacity-60 cursor-pointer"
+                >
+                  {busyUid ? '추방 중...' : '계정 추방하기'}
                 </button>
               </div>
             </form>

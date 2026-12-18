@@ -54,6 +54,14 @@ export interface PostBanItem {
   expiresAt?: Timestamp | null;
 }
 
+export interface KickedUserItem {
+  uid: string;
+  displayName: string;
+  reason: string;
+  kickedBy: string;
+  createdAt: Timestamp | null;
+}
+
 export type ReportTargetType = 'post' | 'comment';
 export type ReportStatus = 'pending' | 'resolved' | 'dismissed';
 

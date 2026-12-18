@@ -23,6 +23,7 @@ import {
   Shield,
   Trash2,
   Users,
+  UserX,
 } from 'lucide-react';
 import { AdminPanel } from './components/AdminPanel';
 import { DeleteConfirmModal } from './components/DeleteConfirmModal';
@@ -35,6 +36,7 @@ import { ReportModal, ReportTargetPayload } from './components/ReportModal';
 import { PendingReflectionAction, ThoughtfulActionModal } from './components/ThoughtfulActionModal';
 import {
   auth,
+  BOOTSTRAPPED_ADMIN_EMAIL,
   db,
   googleProvider,
   handleFirestoreError,
@@ -46,6 +48,7 @@ import {
   checkIsAdmin,
   createPost,
   deletePostAsAdmin,
+  fetchMyKickStatus,
   fetchUserLikeState,
   loadPublicMembers,
   submitReport,
@@ -54,7 +57,14 @@ import {
   togglePinPost,
   updatePost,
 } from './services/communityService';
-import { CategoryFilter, MobileSection, PostBanItem, PostItem, PublicUserItem } from './types';
+import {
+  CategoryFilter,
+  KickedUserItem,
+  MobileSection,
+  PostBanItem,
+  PostItem,
+  PublicUserItem,
+} from './types';
 import {
   formatKoreanFullDate,
   formatKoreanTime,
@@ -88,6 +98,7 @@ export default function App() {
   const [reportTarget, setReportTarget] = useState<ReportTargetPayload | null>(null);
   const [pendingReportsCount, setPendingReportsCount] = useState(0);
   const [postBanInfo, setPostBanInfo] = useState<PostBanItem | null>(null);
+  const [kickInfo, setKickInfo] = useState<KickedUserItem | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [pendingReflection, setPendingReflection] = useState<PendingReflectionAction | null>(null);
   const [actionMessage, setActionMessage] = useState('');
@@ -98,9 +109,20 @@ export default function App() {
       setUser(nextUser);
       checkedLikesRef.current.clear();
       setLikedMap({});
+      setKickInfo(null);
 
       if (nextUser && nextUser.emailVerified) {
         try {
+          if (nextUser.email !== BOOTSTRAPPED_ADMIN_EMAIL) {
+            const kicked = await fetchMyKickStatus(nextUser.uid);
+            if (kicked) {
+              setKickInfo(kicked);
+              setIsAdmin(false);
+              setAuthReady(true);
+              return;
+            }
+          }
+
           await syncUserProfile(nextUser);
           const adminFlag = await checkIsAdmin(nextUser);
           setIsAdmin(adminFlag);
@@ -117,9 +139,39 @@ export default function App() {
     return unsubscribe;
   }, []);
 
-  // Live Posts Feed (gated on authReady + verified user)
+  const isKicked = !!kickInfo && user?.email !== BOOTSTRAPPED_ADMIN_EMAIL;
+
+  // Live listener for current user's expulsion status
   useEffect(() => {
-    if (!authReady || !user || !user.emailVerified) {
+    if (!authReady || !user || !user.emailVerified || user.email === BOOTSTRAPPED_ADMIN_EMAIL) {
+      return;
+    }
+
+    const path = `kicked_users/${user.uid}`;
+    const unsubscribe = onSnapshot(
+      doc(db, 'kicked_users', user.uid),
+      (snapshot) => {
+        if (snapshot.exists()) {
+          setKickInfo(snapshot.data() as KickedUserItem);
+          setIsAdmin(false);
+          setSelectedPostId(null);
+          setComposerOpen(false);
+          setReportTarget(null);
+        } else {
+          setKickInfo(null);
+        }
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.GET, path);
+      },
+    );
+
+    return unsubscribe;
+  }, [authReady, user?.uid, user?.email, user?.emailVerified]);
+
+  // Live Posts Feed (gated on authReady + verified + non-kicked user)
+  useEffect(() => {
+    if (!authReady || !user || !user.emailVerified || isKicked) {
       setPosts([]);
       return;
     }
@@ -149,11 +201,11 @@ export default function App() {
     );
 
     return unsubscribe;
-  }, [authReady, user?.uid, user?.emailVerified]);
+  }, [authReady, user?.uid, user?.emailVerified, isKicked]);
 
   // Check user's like state lazily for newly loaded posts
   useEffect(() => {
-    if (!user || !user.emailVerified || posts.length === 0) return;
+    if (!user || !user.emailVerified || isKicked || posts.length === 0) return;
 
     const unchecked = posts.filter((p) => !checkedLikesRef.current.has(p.id));
     if (unchecked.length === 0) return;
@@ -178,11 +230,11 @@ export default function App() {
         return next;
       });
     });
-  }, [posts, user?.uid, user?.emailVerified]);
+  }, [posts, user?.uid, user?.emailVerified, isKicked]);
 
   // Load classmate directory when opening Members tab or sidebar count
   useEffect(() => {
-    if (!authReady || !user || !user.emailVerified) {
+    if (!authReady || !user || !user.emailVerified || isKicked) {
       setMembers([]);
       return;
     }
@@ -191,11 +243,11 @@ export default function App() {
     void loadPublicMembers()
       .then((list) => setMembers(list))
       .finally(() => setMembersLoading(false));
-  }, [authReady, user?.uid, user?.emailVerified, activeSection === 'members']);
+  }, [authReady, user?.uid, user?.emailVerified, isKicked, activeSection === 'members']);
 
   // Live pending reports count for Admins
   useEffect(() => {
-    if (!authReady || !user || !user.emailVerified || !isAdmin) {
+    if (!authReady || !user || !user.emailVerified || !isAdmin || isKicked) {
       setPendingReportsCount(0);
       return;
     }
@@ -218,11 +270,11 @@ export default function App() {
     );
 
     return unsubscribe;
-  }, [authReady, user?.uid, user?.emailVerified, isAdmin]);
+  }, [authReady, user?.uid, user?.emailVerified, isAdmin, isKicked]);
 
   // Live current user's post-ban status
   useEffect(() => {
-    if (!authReady || !user || !user.emailVerified) {
+    if (!authReady || !user || !user.emailVerified || isKicked) {
       setPostBanInfo(null);
       return;
     }
@@ -243,7 +295,7 @@ export default function App() {
     );
 
     return unsubscribe;
-  }, [authReady, user?.uid, user?.emailVerified]);
+  }, [authReady, user?.uid, user?.emailVerified, isKicked]);
 
   // Keep countdown & automatic expiry live when a timed post restriction is active
   useEffect(() => {
@@ -442,7 +494,7 @@ export default function App() {
           </button>
 
           {/* Zone 2: Single-line Text Navigation Links */}
-          {user ? (
+          {user && !isKicked ? (
             <nav className="flex items-center gap-7 text-sm font-medium">
               <button
                 type="button"
@@ -502,7 +554,16 @@ export default function App() {
 
           {/* Zone 3: Single Primary Action */}
           <div className="shrink-0">
-            {user ? (
+            {user && isKicked ? (
+              <button
+                type="button"
+                onClick={() => void handleSignOut()}
+                className="min-h-[40px] inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <LogOut className="h-4 w-4" />
+                <span>로그아웃</span>
+              </button>
+            ) : user ? (
               <button
                 type="button"
                 onClick={openComposerForNew}
@@ -536,7 +597,16 @@ export default function App() {
           <span className="font-display text-base font-bold text-slate-900 whitespace-nowrap shrink-0">
             8반 커뮤니티
           </span>
-          {user ? (
+          {user && isKicked ? (
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>로그아웃</span>
+            </button>
+          ) : user ? (
             <button
               type="button"
               onClick={openComposerForNew}
@@ -635,6 +705,34 @@ export default function App() {
               </div>
             </section>
           </div>
+        ) : isKicked ? (
+          /* Expelled Account Notice */
+          <div className="max-w-lg mx-auto py-12">
+            <section className="rounded-2xl bg-white border border-rose-200 p-6 md:p-8 text-center space-y-4">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-50 text-rose-600">
+                <UserX className="h-6 w-6" />
+              </div>
+              <h1 className="text-xl font-bold text-slate-900">
+                8반 커뮤니티에서 추방된 계정입니다
+              </h1>
+              <p className="text-sm text-slate-600 leading-relaxed">
+                최고 관리자에 의해 커뮤니티 이용이 제한되었으며, 우리반 친구들 목록에서도 제외되었습니다.
+              </p>
+              {kickInfo?.reason && (
+                <div className="rounded-xl bg-rose-50/70 border border-rose-200/80 px-4 py-3 text-xs text-rose-800">
+                  추방 사유: {kickInfo.reason}
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => void handleSignOut()}
+                className="min-h-[44px] w-full inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-medium text-white hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <LogOut className="h-4 w-4" />
+                <span>다른 계정으로 로그인 (로그아웃)</span>
+              </button>
+            </section>
+          </div>
         ) : (
           /* Authenticated Community Workspace */
           <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-8 items-start">
@@ -695,6 +793,7 @@ export default function App() {
               {activeSection === 'admin' && isAdmin ? (
                 <AdminPanel
                   currentAdminUid={user.uid}
+                  currentAdminEmail={user.email || ''}
                   onOpenPost={(postId) => {
                     const exists = posts.some((p) => p.id === postId);
                     if (!exists) {
@@ -704,6 +803,9 @@ export default function App() {
                     setSelectedPostId(postId);
                   }}
                   onStatusMessage={showToast}
+                  onMemberListChanged={() => {
+                    void loadPublicMembers().then((list) => setMembers(list));
+                  }}
                 />
               ) : activeSection === 'members' ? (
                 <section className="rounded-2xl bg-white border border-slate-200 p-6">
@@ -1058,7 +1160,7 @@ export default function App() {
       </main>
 
       {/* Mobile Bottom Tab Bar (Thumb Zone, <= 56px + safe area) */}
-      {user && (
+      {user && !isKicked && (
         <nav
           aria-label="하단 메뉴"
           className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe"
@@ -1141,69 +1243,73 @@ export default function App() {
       <OfflineIndicator />
 
       {/* Modals */}
-      <PostComposerModal
-        isOpen={composerOpen}
-        isAdmin={isAdmin}
-        editingPost={editingPost}
-        onClose={() => {
-          setComposerOpen(false);
-          setEditingPost(null);
-        }}
-        onSubmit={handleSavePost}
-      />
+      {!isKicked && (
+        <>
+          <PostComposerModal
+            isOpen={composerOpen}
+            isAdmin={isAdmin}
+            editingPost={editingPost}
+            onClose={() => {
+              setComposerOpen(false);
+              setEditingPost(null);
+            }}
+            onSubmit={handleSavePost}
+          />
 
-      <PostDetailModal
-        post={selectedPost}
-        currentUser={user}
-        isAdmin={isAdmin}
-        isLiked={selectedPost ? !!likedMap[selectedPost.id] : false}
-        onClose={() => setSelectedPostId(null)}
-        onToggleLike={async (postId) => {
-          const target = posts.find((p) => p.id === postId);
-          if (target) {
-            await handleLikeIntent(target);
-          }
-        }}
-        onEdit={(post) => {
-          setEditingPost(post);
-          setComposerOpen(true);
-        }}
-        onTogglePin={handleTogglePin}
-        onRequestDeletePost={(post) => setPostToDelete(post)}
-        onReport={(target) => setReportTarget(target)}
-      />
+          <PostDetailModal
+            post={selectedPost}
+            currentUser={user}
+            isAdmin={isAdmin}
+            isLiked={selectedPost ? !!likedMap[selectedPost.id] : false}
+            onClose={() => setSelectedPostId(null)}
+            onToggleLike={async (postId) => {
+              const target = posts.find((p) => p.id === postId);
+              if (target) {
+                await handleLikeIntent(target);
+              }
+            }}
+            onEdit={(post) => {
+              setEditingPost(post);
+              setComposerOpen(true);
+            }}
+            onTogglePin={handleTogglePin}
+            onRequestDeletePost={(post) => setPostToDelete(post)}
+            onReport={(target) => setReportTarget(target)}
+          />
 
-      <ReportModal
-        target={reportTarget}
-        onClose={() => setReportTarget(null)}
-        onSubmit={async ({ reason, detail }) => {
-          if (!user || !reportTarget) return;
-          await submitReport(user, {
-            ...reportTarget,
-            reason,
-            detail,
-          });
-          showToast('신고가 관리자에게 접수되었습니다.');
-        }}
-      />
+          <ReportModal
+            target={reportTarget}
+            onClose={() => setReportTarget(null)}
+            onSubmit={async ({ reason, detail }) => {
+              if (!user || !reportTarget) return;
+              await submitReport(user, {
+                ...reportTarget,
+                reason,
+                detail,
+              });
+              showToast('신고가 관리자에게 접수되었습니다.');
+            }}
+          />
 
-      <DeleteConfirmModal
-        post={postToDelete}
-        onCancel={() => setPostToDelete(null)}
-        onConfirm={handleConfirmDelete}
-      />
+          <DeleteConfirmModal
+            post={postToDelete}
+            onCancel={() => setPostToDelete(null)}
+            onConfirm={handleConfirmDelete}
+          />
 
-      <ThoughtfulActionModal
-        pendingAction={pendingReflection}
-        onCancel={() => setPendingReflection(null)}
-        onConfirm={async () => {
-          if (!pendingReflection) return;
-          const postId = pendingReflection.post.id;
-          setPendingReflection(null);
-          await handleToggleLike(postId);
-          showToast('따뜻한 공감을 전했습니다.');
-        }}
-      />
+          <ThoughtfulActionModal
+            pendingAction={pendingReflection}
+            onCancel={() => setPendingReflection(null)}
+            onConfirm={async () => {
+              if (!pendingReflection) return;
+              const postId = pendingReflection.post.id;
+              setPendingReflection(null);
+              await handleToggleLike(postId);
+              showToast('따뜻한 공감을 전했습니다.');
+            }}
+          />
+        </>
+      )}
     </div>
   );
 }

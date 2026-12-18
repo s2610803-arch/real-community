@@ -451,6 +451,45 @@
         }
       },
       "required": ["uid", "displayName", "reason", "bannedBy", "createdAt"]
+    },
+    "KickedUser": {
+      "title": "KickedUser",
+      "description": "Account permanently expelled from the class community by the bootstrapped owner.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Expelled user Firebase UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Expelled user display name",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "reason": {
+          "type": "string",
+          "description": "Optional expulsion reason",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "kickedBy": {
+          "type": "string",
+          "description": "UID of the owner who expelled the account",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        }
+      },
+      "required": ["uid", "displayName", "reason", "kickedBy", "createdAt"]
     }
   },
   "firestore": {
@@ -489,6 +528,10 @@
     "/post_bans/{userId}": {
       "schema": { "$ref": "#/entities/PostBan" },
       "description": "Users restricted by admins from creating posts."
+    },
+    "/kicked_users/{userId}": {
+      "schema": { "$ref": "#/entities/KickedUser" },
+      "description": "Users expelled from the community by the bootstrapped owner."
     }
   }
 }

@@ -48,6 +48,12 @@ service cloud.firestore {
         );
     }
 
+    function isKicked() {
+      return isVerified() &&
+        !isBootstrappedAdmin() &&
+        exists(/databases/$(database)/documents/kicked_users/$(request.auth.uid));
+    }
+
     // --- Entity Validation Blueprints (No existing() or diff() inside) ---
     function isValidPost(data) {
       return data.keys().hasAll([
@@ -173,12 +179,23 @@ service cloud.firestore {
       (!('expiresAt' in data) || data.expiresAt == null || data.expiresAt is timestamp);
     }
 
+    function isValidKickedUser(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'reason', 'kickedBy', 'createdAt']) &&
+      data.keys().hasOnly(['uid', 'displayName', 'reason', 'kickedBy', 'createdAt']) &&
+      isValidId(data.uid) &&
+      data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+      data.reason is string && data.reason.size() <= 200 &&
+      isValidId(data.kickedBy) &&
+      data.createdAt is timestamp;
+    }
+
     // --- Collection Rules ---
     match /posts/{postId} {
-      allow get: if isVerified() && isValidId(postId);
-      allow list: if isVerified() && resource.data.visibility == 'class';
+      allow get: if isVerified() && !isKicked() && isValidId(postId);
+      allow list: if isVerified() && !isKicked() && resource.data.visibility == 'class';
 
       allow create: if isVerified() &&
+        !isKicked() &&
         (!isPostBanned() || isAdmin()) &&
         isValidId(postId) &&
         isValidPost(incoming()) &&
@@ -191,6 +208,7 @@ service cloud.firestore {
         (!('mediaId' in incoming()) || incoming().mediaId == '' || existsAfter(/databases/$(database)/documents/post_media/$(incoming().mediaId)));
 
       allow update: if isVerified() &&
+        !isKicked() &&
         isValidId(postId) &&
         isValidPost(incoming()) &&
         incoming().authorId == existing().authorId &&
@@ -233,10 +251,11 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(postId);
 
       match /comments/{commentId} {
-        allow get: if isVerified() && isValidId(postId) && isValidId(commentId);
-        allow list: if isVerified() && isValidId(postId) && resource.data.postId == postId;
+        allow get: if isVerified() && !isKicked() && isValidId(postId) && isValidId(commentId);
+        allow list: if isVerified() && !isKicked() && isValidId(postId) && resource.data.postId == postId;
 
         allow create: if isVerified() &&
+          !isKicked() &&
           isValidId(postId) &&
           isValidId(commentId) &&
           isValidComment(incoming()) &&
@@ -259,10 +278,11 @@ service cloud.firestore {
       }
 
       match /likes/{userId} {
-        allow get: if isVerified() && isValidId(postId) && isValidId(userId);
-        allow list: if isVerified() && isValidId(postId) && resource.data.postId == postId;
+        allow get: if isVerified() && !isKicked() && isValidId(postId) && isValidId(userId);
+        allow list: if isVerified() && !isKicked() && isValidId(postId) && resource.data.postId == postId;
 
         allow create: if isVerified() &&
+          !isKicked() &&
           isValidId(postId) &&
           isValidId(userId) &&
           userId == request.auth.uid &&
@@ -287,10 +307,11 @@ service cloud.firestore {
     }
 
     match /post_media/{mediaId} {
-      allow get: if isVerified() && isValidId(mediaId);
+      allow get: if isVerified() && !isKicked() && isValidId(mediaId);
       allow list: if false;
 
       allow create: if isVerified() &&
+        !isKicked() &&
         (!isPostBanned() || isAdmin()) &&
         isValidId(mediaId) &&
         isValidPostMedia(incoming()) &&
@@ -304,10 +325,11 @@ service cloud.firestore {
     }
 
     match /reports/{reportId} {
-      allow get: if isVerified() && isValidId(reportId) && (isAdmin() || existing().reporterId == request.auth.uid);
-      allow list: if isAdmin() || (isVerified() && resource.data.reporterId == request.auth.uid);
+      allow get: if isVerified() && !isKicked() && isValidId(reportId) && (isAdmin() || existing().reporterId == request.auth.uid);
+      allow list: if isAdmin() || (isVerified() && !isKicked() && resource.data.reporterId == request.auth.uid);
 
       allow create: if isVerified() &&
+        !isKicked() &&
         isValidId(reportId) &&
         isValidReport(incoming()) &&
         incoming().reporterId == request.auth.uid &&
@@ -333,10 +355,11 @@ service cloud.firestore {
     }
 
     match /users_public/{userId} {
-      allow get: if isVerified() && isValidId(userId);
-      allow list: if isVerified() && resource.data.visibility == 'class';
+      allow get: if isVerified() && !isKicked() && isValidId(userId);
+      allow list: if isVerified() && !isKicked() && resource.data.visibility == 'class';
 
       allow create: if isVerified() &&
+        !isKicked() &&
         isValidId(userId) &&
         userId == request.auth.uid &&
         isValidPublicUser(incoming()) &&
@@ -345,6 +368,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time;
 
       allow update: if isVerified() &&
+        !isKicked() &&
         isValidId(userId) &&
         userId == request.auth.uid &&
         isValidPublicUser(incoming()) &&
@@ -361,6 +385,7 @@ service cloud.firestore {
       allow list: if isAdmin();
 
       allow create: if isVerified() &&
+        !isKicked() &&
         isValidId(userId) &&
         userId == request.auth.uid &&
         isValidPrivateUser(incoming()) &&
@@ -368,6 +393,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time;
 
       allow update: if isVerified() &&
+        !isKicked() &&
         isValidId(userId) &&
         userId == request.auth.uid &&
         isValidPrivateUser(incoming()) &&
@@ -384,6 +410,7 @@ service cloud.firestore {
 
       allow create: if isAdmin() &&
         isValidId(adminId) &&
+        !exists(/databases/$(database)/documents/kicked_users/$(adminId)) &&
         isValidAdminMember(incoming()) &&
         incoming().uid == adminId &&
         incoming().addedBy == request.auth.uid &&
@@ -419,6 +446,29 @@ service cloud.firestore {
         (!('expiresAt' in incoming()) || incoming().expiresAt == null || incoming().expiresAt > request.time);
 
       allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    match /kicked_users/{userId} {
+      allow get: if isVerified() && isValidId(userId) && (userId == request.auth.uid || isBootstrappedAdmin());
+      allow list: if isBootstrappedAdmin();
+
+      allow create: if isBootstrappedAdmin() &&
+        isValidId(userId) &&
+        userId != request.auth.uid &&
+        isValidKickedUser(incoming()) &&
+        incoming().uid == userId &&
+        incoming().kickedBy == request.auth.uid &&
+        incoming().createdAt == request.time;
+
+      allow update: if isBootstrappedAdmin() &&
+        isValidId(userId) &&
+        userId != request.auth.uid &&
+        isValidKickedUser(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().kickedBy == request.auth.uid &&
+        incoming().createdAt == request.time;
+
+      allow delete: if isBootstrappedAdmin() && isValidId(userId);
     }
   }
 }

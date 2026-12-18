@@ -25,7 +25,7 @@ import {
   storage,
   VALIDATION_LIMITS,
 } from '../firebase';
-import { AdminMemberItem, PostBanItem, PublicUserItem, ReportItem, ReportTargetType } from '../types';
+import { AdminMemberItem, KickedUserItem, PostBanItem, PublicUserItem, ReportItem, ReportTargetType } from '../types';
 import { compressImageFile } from '../utils/imageProcessor';
 
 function sanitizeDisplayName(user: User): string {
@@ -663,6 +663,68 @@ export async function unbanUserFromPosting(targetUid: string): Promise<void> {
   const path = `post_bans/${targetUid}`;
   try {
     await deleteDoc(doc(db, 'post_bans', targetUid));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function fetchMyKickStatus(uid: string): Promise<KickedUserItem | null> {
+  const path = `kicked_users/${uid}`;
+  try {
+    const snap = await getDoc(doc(db, 'kicked_users', uid));
+    return snap.exists() ? (snap.data() as KickedUserItem) : null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function loadKickedUsers(): Promise<KickedUserItem[]> {
+  const path = 'kicked_users';
+  try {
+    const snap = await getDocs(query(collection(db, path), limit(150)));
+    const items = snap.docs.map((d) => d.data() as KickedUserItem);
+    return items.sort((a, b) => {
+      const aMs = a.createdAt ? a.createdAt.toMillis() : 0;
+      const bMs = b.createdAt ? b.createdAt.toMillis() : 0;
+      return bMs - aMs;
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function kickUserAccount(
+  target: { uid: string; displayName: string },
+  ownerUid: string,
+  rawReason = '',
+): Promise<void> {
+  const path = `kicked_users/${target.uid}`;
+  const reason = rawReason.trim().slice(0, VALIDATION_LIMITS.POST_BAN_REASON_MAX);
+  const displayName =
+    target.displayName.trim().slice(0, VALIDATION_LIMITS.DISPLAY_NAME_MAX) || '반 친구';
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'kicked_users', target.uid), {
+      uid: target.uid,
+      displayName,
+      reason,
+      kickedBy: ownerUid,
+      createdAt: serverTimestamp(),
+    });
+    batch.delete(doc(db, 'users_public', target.uid));
+    batch.delete(doc(db, 'admins', target.uid));
+    batch.delete(doc(db, 'post_bans', target.uid));
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function restoreKickedUser(targetUid: string): Promise<void> {
+  const path = `kicked_users/${targetUid}`;
+  try {
+    await deleteDoc(doc(db, 'kicked_users', targetUid));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
